@@ -14,8 +14,12 @@ const LOCAL_DOC_CONTENT =
 const LOCAL_DIAGRAM_CONTENT = "# Diagram\n\n```mermaid\ngraph TD;\n  A-->B;\n```\n";
 const LOCAL_LINKS_CONTENT =
   "# Top\n\n[jump to details](#details) or [see the readme](README.md)\n\n" +
+  "[jump to title](#title)\n\n" +
   "Filler paragraph for scroll distance.\n\n".repeat(40) +
-  "## Details\n\nThe details section.\n";
+  "## Details\n\nThe details section.\n\n" +
+  // "title" names a document property, so DOMPurify used to strip this
+  // heading's id, and the link above did nothing.
+  "## Title\n\nThe title section.\n";
 // outline.md: a long doc for the Contents popover. One h1 over two more
 // levels, an h4 below the three-level cutoff, a raw-HTML heading (which
 // has no id), and enough chapters that the list must scroll. Served by

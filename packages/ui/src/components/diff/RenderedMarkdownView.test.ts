@@ -1262,3 +1262,34 @@ describe("RenderedMarkdownView onrendered", () => {
     expect(onrendered).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("RenderedMarkdownView heading anchors", () => {
+  it("(links) a heading named after a page property keeps its slug id, and a #link to it scrolls", async () => {
+    const stores = makeStores();
+    stores.diff.setActivePR("local", "demo", 1);
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: "## Links\n\n## Title\n\nSee [the links](#links).\n", truncated: false }),
+    }) as unknown as Response);
+    const { container } = renderViewWithStores(stores);
+    await settle();
+    const headings = Array.from(container.querySelectorAll<HTMLHeadingElement>("h2"));
+    expect(headings.map((h) => h.id)).toEqual(["links", "title"]);
+    const scrollSpy = vi.spyOn(Element.prototype, "scrollIntoView");
+    await fireEvent.click(container.querySelector<HTMLAnchorElement>('a[href="#links"]')!);
+    expect(scrollSpy.mock.contexts.at(-1)).toBe(headings[0]);
+  });
+
+  it("(links) still drops a clobbering id or name on anything but a heading", async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: '<p id="title">A paragraph.</p>\n\n<img name="cookie" src="x.png">\n', truncated: false }),
+    }) as unknown as Response);
+    const { container } = renderView();
+    await settle();
+    expect(container.querySelector(".rmd-body p")?.hasAttribute("id")).toBe(false);
+    expect(container.querySelector(".rmd-body img")?.hasAttribute("name")).toBe(false);
+  });
+});

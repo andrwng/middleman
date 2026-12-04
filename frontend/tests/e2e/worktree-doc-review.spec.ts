@@ -732,3 +732,13 @@ test("doc contents: the button is disabled for a doc with no headings", async ({
   await expect(page.locator(".rmd-body")).toContainText("Just a paragraph");
   await expect(contentsButton(page)).toBeDisabled();
 });
+
+test("doc view: an anchor link reaches a section named like a page property", async ({ page }) => {
+  await page.goto(linksRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Top");
+  const title = page.locator(".rmd-body #title");
+  await expect(title).toHaveCount(1);
+  await expect(title).not.toBeInViewport();
+  await page.getByRole("link", { name: "jump to title" }).click();
+  await expect(title).toBeInViewport();
+});
