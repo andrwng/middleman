@@ -1,0 +1,157 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
+import DocContents from "./DocContents.svelte";
+
+let scroller: HTMLElement;
+
+function docBody(html: string): HTMLElement {
+  const body = document.createElement("div");
+  body.innerHTML = html;
+  scroller.appendChild(body);
+  return body;
+}
+
+// jsdom has no layout. Give an element the viewport top a browser would report.
+function placeAt(el: Element, top: number): void {
+  el.getBoundingClientRect = () =>
+    ({ top, bottom: top + 20, left: 0, right: 0, width: 0, height: 20, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+}
+
+const DOC =
+  '<h1 id="guide">Guide</h1><p>Intro.</p>' +
+  '<h2 id="install">Install</h2><h3 id="from-source">From source</h3>' +
+  '<h4 id="flags">Flags</h4><h2>Appendix</h2>';
+
+const toggle = () => screen.getByRole("button", { name: "Contents" }) as HTMLButtonElement;
+const toc = () => screen.queryByRole("navigation", { name: "Contents" });
+const scrolledTo = () => vi.mocked(Element.prototype.scrollIntoView).mock.contexts;
+
+function renderContents(body: HTMLElement | null) {
+  return render(DocContents, { props: { body, scroller } });
+}
+
+beforeEach(() => {
+  scroller = document.createElement("div");
+  document.body.appendChild(scroller);
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  cleanup();
+  scroller.remove();
+});
+
+describe("DocContents", () => {
+  it("is disabled until the doc renders", () => {
+    renderContents(null);
+    expect(toggle().disabled).toBe(true);
+  });
+
+  it("is disabled for a doc with no headings", () => {
+    renderContents(docBody("<p>No headings here.</p>"));
+    expect(toggle().disabled).toBe(true);
+  });
+
+  it("lists the headings three levels deep, indented by level", async () => {
+    renderContents(docBody(DOC));
+    await fireEvent.click(toggle());
+    const items = Array.from(toc()!.querySelectorAll("li"));
+    expect(items.map((li) => [li.textContent?.trim(), li.dataset.level])).toEqual([
+      ["Guide", "0"], ["Install", "1"], ["From source", "2"], ["Appendix", "1"],
+    ]);
+  });
+
+  it("jumps to a section, closes, and refocuses the button", async () => {
+    const body = docBody(DOC);
+    renderContents(body);
+    await fireEvent.click(toggle());
+    const notPrevented = await fireEvent.click(screen.getByRole("link", { name: "Install" }));
+    expect(notPrevented).toBe(false);
+    expect(scrolledTo()).toHaveLength(1);
+    expect(scrolledTo()[0]).toBe(body.querySelector("#install"));
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    expect(toc()).toBeNull();
+    expect(document.activeElement).toBe(toggle());
+  });
+
+  it("leaves a modified click to the browser", async () => {
+    renderContents(docBody(DOC));
+    await fireEvent.click(toggle());
+    const notPrevented = await fireEvent.click(screen.getByRole("link", { name: "Install" }), { metaKey: true });
+    expect(notPrevented).toBe(true);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(toc()).not.toBeNull();
+  });
+
+  it("jumps to a heading that has no id", async () => {
+    const body = docBody(DOC);
+    renderContents(body);
+    await fireEvent.click(toggle());
+    await fireEvent.click(screen.getByRole("button", { name: "Appendix" }));
+    expect(scrolledTo()).toHaveLength(1);
+    expect(scrolledTo()[0]).toBe(body.querySelector("h2:not([id])"));
+  });
+
+  it("closes on Escape without letting the app see it, and refocuses the button", async () => {
+    renderContents(docBody(DOC));
+    await fireEvent.click(toggle());
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.dispatchEvent(escape);
+    await tick();
+    expect(escape.defaultPrevented).toBe(true);
+    expect(toc()).toBeNull();
+    expect(document.activeElement).toBe(toggle());
+  });
+
+  it("closes on a click outside, but not on a click inside", async () => {
+    renderContents(docBody(DOC));
+    await fireEvent.click(toggle());
+    await fireEvent.mouseDown(toc()!);
+    expect(toc()).not.toBeNull();
+    await fireEvent.mouseDown(document.body);
+    expect(toc()).toBeNull();
+  });
+
+  it("marks the section at the top of the view", async () => {
+    const body = docBody(DOC);
+    placeAt(scroller, 100);
+    placeAt(body.querySelector("#guide")!, -900);
+    placeAt(body.querySelector("#install")!, -300);
+    placeAt(body.querySelector("#from-source")!, 100.5);
+    placeAt(body.querySelector("#flags")!, 400);
+    placeAt(body.querySelector("h2:not([id])")!, 700);
+    renderContents(body);
+    await fireEvent.click(toggle());
+    const marked = Array.from(toc()!.querySelectorAll('[aria-current="location"]'));
+    expect(marked.map((el) => el.textContent?.trim())).toEqual(["From source"]);
+  });
+
+  it("marks nothing while the view is above the first heading", async () => {
+    const body = docBody(DOC);
+    placeAt(scroller, 0);
+    for (const h of body.querySelectorAll("h1, h2, h3, h4")) placeAt(h, 50);
+    renderContents(body);
+    await fireEvent.click(toggle());
+    expect(toc()!.querySelector("[aria-current]")).toBeNull();
+  });
+
+  it("builds the list when it first opens, not when it mounts", async () => {
+    const body = docBody(DOC);
+    renderContents(body);
+    body.insertAdjacentHTML("beforeend", '<h2 id="later">Later</h2>');
+    await fireEvent.click(toggle());
+    expect(screen.getByRole("link", { name: "Later" })).toBeTruthy();
+  });
+
+  it("keeps the list it built when it opens again", async () => {
+    const body = docBody(DOC);
+    renderContents(body);
+    await fireEvent.click(toggle());
+    await fireEvent.click(toggle());
+    body.insertAdjacentHTML("beforeend", '<h2 id="after">After</h2>');
+    await fireEvent.click(toggle());
+    expect(screen.queryByRole("link", { name: "After" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Install" })).toBeTruthy();
+  });
+});
