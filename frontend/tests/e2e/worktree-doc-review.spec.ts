@@ -656,3 +656,79 @@ test("doc view: a fully committed doc has no uncommitted highlight", async ({ pa
 
   await expect(page.locator(".rmd-uncommitted")).toHaveCount(0);
 });
+
+const outlineRoute = `/pulls/${LOCAL_OWNER}/${LOCAL_REPO}/${LOCAL_ID}/doc?path=outline.md`;
+const plainRoute = `/pulls/${LOCAL_OWNER}/${LOCAL_REPO}/${LOCAL_ID}/doc?path=plain.md`;
+
+async function gotoOutline(page: Page): Promise<void> {
+  await page.goto(outlineRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Manual");
+}
+
+function contentsButton(page: Page) {
+  return page.getByRole("button", { name: "Contents", exact: true });
+}
+
+test("doc contents: lists headings three levels deep and jumps to a section", async ({ page }) => {
+  await gotoOutline(page);
+  await contentsButton(page).click();
+  const toc = page.getByRole("navigation", { name: "Contents" });
+  await expect(toc.getByRole("link", { name: "Manual", exact: true })).toBeVisible();
+  // The entry is the heading text alone: no L<n> badge, no hover buttons.
+  await expect(toc.getByRole("link", { name: "Install", exact: true })).toHaveText("Install");
+  await expect(toc.getByRole("link", { name: "From source", exact: true })).toBeVisible();
+  await expect(toc.getByText("Build flags")).toHaveCount(0);
+
+  const chapter = page.locator("#chapter-20");
+  await expect(chapter).not.toBeInViewport();
+  await toc.getByRole("link", { name: "Chapter 20", exact: true }).click();
+  await expect(toc).toHaveCount(0);
+  await expect(chapter).toBeInViewport();
+  expect(new URL(page.url()).hash).toBe("");
+});
+
+test("doc contents: reaches a heading that has no id", async ({ page }) => {
+  await gotoOutline(page);
+  const heading = page.locator(".rmd-body > h2", { hasText: "Appendix" });
+  expect(await heading.getAttribute("id")).toBeNull();
+  await expect(heading).not.toBeInViewport();
+  await contentsButton(page).click();
+  await page.getByRole("navigation", { name: "Contents" }).getByRole("button", { name: "Appendix", exact: true }).click();
+  await expect(heading).toBeInViewport();
+});
+
+test("doc contents: opening marks the section you're in without moving the doc", async ({ page }) => {
+  await gotoOutline(page);
+  const scroller = page.locator(".doc-body");
+  // Put Chapter 18 at the top of the doc's scroll area, scrolling only that area.
+  await scroller.evaluate((el) => {
+    const heading = el.querySelector("#chapter-18")!;
+    el.scrollTop += heading.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  });
+  const before = await scroller.evaluate((el) => el.scrollTop);
+  expect(before).toBeGreaterThan(0);
+
+  await contentsButton(page).click();
+  const current = page.getByRole("navigation", { name: "Contents" }).locator('[aria-current="location"]');
+  await expect(current).toHaveText("Chapter 18");
+  // The list holds more entries than fit, so this proves it was scrolled to.
+  await expect(current).toBeInViewport();
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(before);
+});
+
+test("doc contents: Escape closes the list and stays on the doc", async ({ page }) => {
+  await gotoOutline(page);
+  await contentsButton(page).click();
+  const toc = page.getByRole("navigation", { name: "Contents" });
+  await expect(toc).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(toc).toHaveCount(0);
+  await expect(page).toHaveURL(/\/doc\?path=outline\.md$/);
+  await expect(contentsButton(page)).toBeFocused();
+});
+
+test("doc contents: the button is disabled for a doc with no headings", async ({ page }) => {
+  await page.goto(plainRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Just a paragraph");
+  await expect(contentsButton(page)).toBeDisabled();
+});
