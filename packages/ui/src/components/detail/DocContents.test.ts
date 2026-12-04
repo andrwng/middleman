@@ -13,9 +13,14 @@ function docBody(html: string): HTMLElement {
 }
 
 // jsdom has no layout. Give an element the viewport top a browser would report.
-function placeAt(el: Element, top: number): void {
+function placeAt(el: Element, top: number, height = 20): void {
   el.getBoundingClientRect = () =>
-    ({ top, bottom: top + 20, left: 0, right: 0, width: 0, height: 20, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    ({ top, bottom: top + height, left: 0, right: 0, width: 0, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+}
+
+// The texts of the entries marked as the section you're in.
+function marked(): (string | undefined)[] {
+  return Array.from(toc()!.querySelectorAll('[aria-current="location"]'), (el) => el.textContent?.trim());
 }
 
 const DOC =
@@ -127,9 +132,9 @@ describe("DocContents", () => {
     expect(marked.map((el) => el.textContent?.trim())).toEqual(["From source"]);
   });
 
-  it("marks nothing while the view is above the first heading", async () => {
-    const body = docBody(DOC);
-    placeAt(scroller, 0);
+  it("marks nothing while you're in a preamble above the first heading", async () => {
+    const body = docBody("<p>A preamble.</p>" + DOC);
+    placeAt(scroller, 0, 600);
     for (const h of body.querySelectorAll("h1, h2, h3, h4")) placeAt(h, 50);
     renderContents(body);
     await fireEvent.click(toggle());
@@ -153,5 +158,79 @@ describe("DocContents", () => {
     await fireEvent.click(toggle());
     expect(screen.queryByRole("link", { name: "After" })).toBeNull();
     expect(screen.getByRole("link", { name: "Install" })).toBeTruthy();
+  });
+});
+
+describe("DocContents current section at the ends of a doc", () => {
+  // The doc's end keeps a jumped-to heading from reaching the top: the
+  // section above it still spans the top of the view.
+  function placeNearEnd(body: HTMLElement): void {
+    placeAt(scroller, 100, 600);
+    placeAt(body.querySelector("#guide")!, -1500);
+    placeAt(body.querySelector("#install")!, -300);
+    placeAt(body.querySelector("#from-source")!, 336);
+    placeAt(body.querySelector("#flags")!, 450);
+    placeAt(body.querySelector("h2:not([id])")!, 560);
+  }
+
+  async function jumpTo(name: string): Promise<void> {
+    await fireEvent.click(toggle());
+    await fireEvent.click(screen.getByRole("link", { name }));
+  }
+
+  it("marks the first section at the very top of the doc, below the view's padding", async () => {
+    const body = docBody(DOC);
+    placeAt(scroller, 100, 600);
+    placeAt(body.querySelector("#guide")!, 140);
+    placeAt(body.querySelector("#install")!, 500);
+    placeAt(body.querySelector("#from-source")!, 900);
+    placeAt(body.querySelector("#flags")!, 1000);
+    placeAt(body.querySelector("h2:not([id])")!, 1300);
+    renderContents(body);
+    await fireEvent.click(toggle());
+    expect(marked()).toEqual(["Guide"]);
+  });
+
+  it("after a jump, marks the section it went to, even when the doc's end keeps it from the top", async () => {
+    const body = docBody(DOC);
+    renderContents(body);
+    await jumpTo("From source");
+    placeNearEnd(body);
+    await fireEvent.click(toggle());
+    expect(marked()).toEqual(["From source"]);
+  });
+
+  it("keeps the jump when the key pressed is on Contents itself", async () => {
+    const body = docBody(DOC);
+    renderContents(body);
+    await jumpTo("From source");
+    placeNearEnd(body);
+    await fireEvent.keyDown(toggle(), { key: "Enter" });
+    await fireEvent.click(toggle());
+    expect(marked()).toEqual(["From source"]);
+  });
+
+  it.each([
+    ["a wheel", () => fireEvent.wheel(scroller)],
+    ["a touch scroll", () => fireEvent.touchMove(scroller)],
+    ["a key press in the doc", () => fireEvent.keyDown(document.body, { key: "PageUp" })],
+  ])("forgets the jump after %s", async (_input, scrollTheDoc) => {
+    const body = docBody(DOC);
+    renderContents(body);
+    await jumpTo("From source");
+    placeNearEnd(body);
+    await scrollTheDoc();
+    await fireEvent.click(toggle());
+    expect(marked()).toEqual(["Install"]);
+  });
+
+  it("forgets the jump once its heading is out of view", async () => {
+    const body = docBody(DOC);
+    renderContents(body);
+    await jumpTo("From source");
+    placeNearEnd(body);
+    placeAt(body.querySelector("#from-source")!, 800);
+    await fireEvent.click(toggle());
+    expect(marked()).toEqual(["Install"]);
   });
 });

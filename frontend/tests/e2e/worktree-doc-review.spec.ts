@@ -742,3 +742,32 @@ test("doc view: an anchor link reaches a section named like a page property", as
   await page.getByRole("link", { name: "jump to title" }).click();
   await expect(title).toBeInViewport();
 });
+
+test("doc contents: after jumping to the last chapter, reopening marks it", async ({ page }) => {
+  await gotoOutline(page);
+  const toc = page.getByRole("navigation", { name: "Contents" });
+  await contentsButton(page).click();
+  await toc.getByRole("link", { name: "Chapter 24", exact: true }).click();
+  // The doc ends too soon for this heading to reach the top of the view.
+  await expect(page.locator("#chapter-24")).toBeInViewport();
+  await contentsButton(page).click();
+  await expect(toc.locator('[aria-current="location"]')).toHaveText("Chapter 24");
+});
+
+test("doc contents: at the top of the doc the title is marked, in the same color as any current entry", async ({ page }) => {
+  await gotoOutline(page);
+  const toc = page.getByRole("navigation", { name: "Contents" });
+  const current = toc.locator('[aria-current="location"]');
+  await contentsButton(page).click();
+  await expect(current).toHaveText("Manual");
+  const titleColor = await current.evaluate((el) => getComputedStyle(el).color);
+  await page.keyboard.press("Escape");
+
+  await page.locator(".doc-body").evaluate((el) => {
+    const heading = el.querySelector("#chapter-18")!;
+    el.scrollTop += heading.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  });
+  await contentsButton(page).click();
+  await expect(current).toHaveText("Chapter 18");
+  expect(await current.evaluate((el) => getComputedStyle(el).color)).toBe(titleColor);
+});

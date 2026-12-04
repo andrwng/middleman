@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import {
     buildOutline,
     currentEntryIndex,
@@ -29,15 +30,63 @@
 
   const enabled = $derived(body !== null && readHeadings(body).length > 0);
 
+  // The entry the last jump went to, or -1. Until the doc is scrolled, that
+  // entry is the section you're in while its heading is in view: near the
+  // doc's end a heading can't reach the top, and the position alone would
+  // point at the section above it.
+  let jumpedTo = -1;
+  let forgetJump: AbortController | null = null;
+
+  function rememberJump(index: number): void {
+    forgetJump?.abort();
+    jumpedTo = index;
+    const watch = new AbortController();
+    forgetJump = watch;
+    const forget = (event: Event): void => {
+      // Reopening Contents from the keyboard isn't scrolling the doc.
+      if (event.type === "keydown" && rootEl?.contains(event.target as Node)) return;
+      jumpedTo = -1;
+      watch.abort();
+    };
+    scroller?.addEventListener("wheel", forget, { passive: true, signal: watch.signal });
+    scroller?.addEventListener("touchmove", forget, { passive: true, signal: watch.signal });
+    document.addEventListener("keydown", forget, { signal: watch.signal });
+  }
+
+  onDestroy(() => forgetJump?.abort());
+
+  function inView(el: HTMLElement): boolean {
+    if (!scroller) return false;
+    const view = scroller.getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    return rect.bottom > view.top && rect.top < view.bottom;
+  }
+
   function show(): void {
     if (!body) return;
     const list = (entries ??= buildOutline(readHeadings(body)));
-    const viewTop = scroller?.getBoundingClientRect().top ?? 0;
-    current = currentEntryIndex(
-      list.map((e) => e.el.getBoundingClientRect().top),
-      viewTop,
-    );
+    const jumped = list[jumpedTo];
+    if (jumped && inView(jumped.el)) {
+      current = jumpedTo;
+    } else {
+      current = currentEntryIndex(
+        list.map((e) => e.el.getBoundingClientRect().top),
+        scroller?.getBoundingClientRect().top ?? 0,
+      );
+      // Above every heading: at the very start of a doc that opens with a
+      // heading, padding and margins keep it below the top of the view, yet
+      // its section is the one you're in. A preamble means you're in none.
+      if (current === -1 && list[0] && startsDoc(body, list[0].el)) current = 0;
+    }
     open = true;
+  }
+
+  // Whether no text comes before the heading, so its section starts the doc.
+  function startsDoc(root: HTMLElement, heading: HTMLElement): boolean {
+    const before = document.createRange();
+    before.setStart(root, 0);
+    before.setEndBefore(heading);
+    return before.toString().trim() === "";
   }
 
   // Close from inside the popover, after a jump or an Escape. Focus goes back
@@ -47,13 +96,14 @@
     buttonEl?.focus({ preventScroll: true });
   }
 
-  function jump(event: MouseEvent, entry: OutlineEntry): void {
+  function jump(event: MouseEvent, entry: OutlineEntry, index: number): void {
     // A modified click on a link opens the section in a new tab instead.
     const modified =
       event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
     if (entry.id && modified) return;
     event.preventDefault();
     close();
+    rememberJump(index);
     entry.el.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -118,7 +168,7 @@
                 class:toc-entry--current={i === current}
                 href="#{entry.id}"
                 aria-current={i === current ? "location" : undefined}
-                onclick={(e) => jump(e, entry)}
+                onclick={(e) => jump(e, entry, i)}
               >
                 {entry.text}
               </a>
@@ -128,7 +178,7 @@
                 class="toc-entry"
                 class:toc-entry--current={i === current}
                 aria-current={i === current ? "location" : undefined}
-                onclick={(e) => jump(e, entry)}
+                onclick={(e) => jump(e, entry, i)}
               >
                 {entry.text}
               </button>
@@ -220,7 +270,9 @@
     text-decoration: none;
   }
 
-  li .toc-entry--current {
+  /* As specific as the per-level rules above, and later, so it wins at
+     every level. */
+  li[data-level] .toc-entry--current {
     color: var(--accent-blue);
     box-shadow: inset 2px 0 0 var(--accent-blue);
   }
