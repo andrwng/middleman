@@ -20,13 +20,14 @@ const LOCAL_LINKS_CONTENT =
   // "title" names a document property, so DOMPurify used to strip this
   // heading's id, and the link above did nothing.
   "## Title\n\nThe title section.\n";
-// outline.md: a long doc for the Contents popover. One h1 over two more
-// levels, an h4 below the three-level cutoff, a raw-HTML heading (which
-// has no id), and enough chapters that the list must scroll. Served by
-// path only, so the Docs palette tests' listing is unchanged.
+// outline.md: a long doc for the Contents popover. One h1, wrapped in a
+// centered title block as READMEs often are, over two more levels; an h4
+// below the three-level cutoff; a raw-HTML heading (which has no id); and
+// enough chapters that the list must scroll. Served by path only, so the
+// Docs palette tests' listing is unchanged.
 const OUTLINE_FILLER = "Filler paragraph for scroll distance.\n\n";
 const LOCAL_OUTLINE_CONTENT =
-  "# Manual\n\nIntro.\n\n" +
+  '<div align="center">\n\n# Manual\n\n</div>\n\nIntro.\n\n' +
   "## Install\n\n" + OUTLINE_FILLER.repeat(15) +
   "### From source\n\n" + OUTLINE_FILLER.repeat(15) +
   "#### Build flags\n\n" + OUTLINE_FILLER.repeat(5) +

@@ -31,21 +31,43 @@ export const CURRENT_TOLERANCE_PX = 4;
 // comment and ask buttons. None of it is heading text.
 const HEADING_UI = ".rmd-line, .rmd-line-actions";
 
-// The headings that are direct children of the rendered doc body, in order.
-// Nested ones are left out: they belong to a blockquote or list, or to a
-// comment card that narrow layouts insert into the body.
+// Headings inside these aren't part of the doc's outline: quoted text, list
+// items, collapsible sections (a jump into a closed one shows nothing), and
+// the comment cards that narrow layouts insert into the body.
+const NOT_OUTLINE = "blockquote, li, details, .rmd-thread-wrap";
+
+// The rendered doc body's headings, in document order. A heading wrapped in
+// another element, such as a README's centered title block, still counts.
 export function readHeadings(body: HTMLElement): DocHeading[] {
   const headings: DocHeading[] = [];
-  for (const el of Array.from(body.children)) {
-    const match = /^H([1-6])$/.exec(el.tagName);
-    if (!match || !(el instanceof HTMLElement)) continue;
-    const copy = el.cloneNode(true) as HTMLElement;
-    for (const ui of Array.from(copy.querySelectorAll(HEADING_UI))) ui.remove();
-    const text = (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+  for (const el of Array.from(body.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"))) {
+    if (insideNonOutline(el, body)) continue;
+    const text = headingText(el);
     if (!text) continue;
-    headings.push({ el, depth: Number(match[1]), id: el.id, text });
+    headings.push({ el, depth: Number(el.tagName.charAt(1)), id: el.id, text });
   }
   return headings;
+}
+
+// Whether something between the heading and the body keeps it out of the
+// outline. Only the body's own content counts, not the page around it.
+function insideNonOutline(el: HTMLElement, body: HTMLElement): boolean {
+  for (let node = el.parentElement; node && node !== body; node = node.parentElement) {
+    if (node.matches(NOT_OUTLINE)) return true;
+  }
+  return false;
+}
+
+// The heading's text without the view's UI, whitespace collapsed. A heading
+// that is only an image, such as a logo, reads as the image's alt text.
+function headingText(el: HTMLElement): string {
+  const copy = el.cloneNode(true) as HTMLElement;
+  for (const ui of Array.from(copy.querySelectorAll(HEADING_UI))) ui.remove();
+  const collapse = (s: string) => s.replace(/\s+/g, " ").trim();
+  return (
+    collapse(copy.textContent ?? "") ||
+    collapse(Array.from(copy.querySelectorAll("img"), (img) => img.alt).join(" "))
+  );
 }
 
 // The headings within `levels` of the doc's top level, each with its indent

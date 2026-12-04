@@ -34,13 +34,41 @@ describe("readHeadings", () => {
     expect(headings[1]!.el).toBe(body.querySelector("#install"));
   });
 
-  it("leaves out headings nested in other elements, such as a comment card or a blockquote", () => {
+  it("leaves out headings in a blockquote, a list, a collapsible section, or a comment card", () => {
     const body = bodyWith(
       rendered("h2", "top", "Top", 1) +
         '<blockquote><h2 id="quoted">Quoted</h2></blockquote>' +
+        '<ul><li><h3 id="listed">Listed</h3></li></ul>' +
+        '<details><summary>More</summary><h2 id="folded">Folded</h2></details>' +
         '<div class="rmd-thread-wrap"><h2>From a comment</h2></div>',
     );
     expect(readHeadings(body).map((h) => h.text)).toEqual(["Top"]);
+  });
+
+  it("lists a heading wrapped in another element, such as a centered title block", () => {
+    const body = bodyWith(
+      '<div align="center">' + rendered("h1", "project", "Project", 3) + "</div>" +
+        rendered("h2", "install", "Install", 7),
+    );
+    expect(readHeadings(body).map((h) => [h.depth, h.text])).toEqual([
+      [1, "Project"],
+      [2, "Install"],
+    ]);
+  });
+
+  it("judges nesting only inside the doc body", () => {
+    const item = document.createElement("li");
+    const body = bodyWith(rendered("h2", "install", "Install", 1));
+    item.appendChild(body);
+    expect(readHeadings(body).map((h) => h.text)).toEqual(["Install"]);
+  });
+
+  it("reads a heading that is only an image as its alt text", () => {
+    const body = bodyWith(
+      '<h1 id="logo"><span class="rmd-anchor"><img alt="Logo" src="logo.png"></span>' +
+        '<span class="rmd-line">L1</span></h1>',
+    );
+    expect(readHeadings(body).map((h) => h.text)).toEqual(["Logo"]);
   });
 
   it("keeps a heading that has no id", () => {
