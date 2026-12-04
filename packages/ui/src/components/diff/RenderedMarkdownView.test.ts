@@ -1281,14 +1281,24 @@ describe("RenderedMarkdownView heading anchors", () => {
     expect(scrollSpy.mock.contexts.at(-1)).toBe(headings[0]);
   });
 
-  it("(links) still drops a clobbering id or name on anything but a heading", async () => {
+  it("(links) keeps only a heading's id, and still drops a clobbering id or name elsewhere", async () => {
     globalThis.fetch = vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ content: '<p id="title">A paragraph.</p>\n\n<img name="cookie" src="x.png">\n', truncated: false }),
+      json: async () => ({
+        content:
+          '<h2 id="title" onclick="alert(1)">T</h2>\n\n' +
+          '<p id="links">A paragraph.</p>\n\n<img name="cookie" src="x.png">\n',
+        truncated: false,
+      }),
     }) as unknown as Response);
     const { container } = renderView();
     await settle();
+    // Keeping the id must not keep the heading's other attributes: the hook
+    // skips every check on what it keeps.
+    const heading = container.querySelector(".rmd-body h2");
+    expect(heading?.id).toBe("title");
+    expect(heading?.hasAttribute("onclick")).toBe(false);
     expect(container.querySelector(".rmd-body p")?.hasAttribute("id")).toBe(false);
     expect(container.querySelector(".rmd-body img")?.hasAttribute("name")).toBe(false);
   });

@@ -1,18 +1,22 @@
 <script module lang="ts">
   import DOMPurify from "dompurify";
 
-  // The doc view's own DOMPurify instance, so its hook reaches no other
-  // sanitize call in the app.
+  // This view's own DOMPurify instance, so its hook reaches no other
+  // sanitize call in the app. Docs mode and the diff view's rendered
+  // markdown both render through it.
   //
   // DOMPurify's DOM-clobbering check drops an id that names a property of
   // `document` or of a `<form>`: title, name, links, target, style, and
   // more. That took the anchor off headings such as "## Links", so in-doc
   // links to them did nothing. A heading's id can't clobber either object.
   // A document exposes only embed, form, iframe, img and object elements by
-  // name or id, and a form exposes only its own form controls. So headings
+  // name or id, and a form only its form controls and images. So headings
   // keep their ids, and every other element keeps the check. Any id stays
   // reachable through window's named access, as DOMPurify already allows
   // for every id it keeps.
+  //
+  // forceKeepAttr skips every later check on that attribute, FORBID_ATTR
+  // included, so the hook must keep the id and nothing else.
   const docPurify = DOMPurify();
   docPurify.addHook("uponSanitizeAttribute", (node, data) => {
     if (data.attrName === "id" && /^H[1-6]$/.test(node.nodeName)) data.forceKeepAttr = true;
