@@ -27,20 +27,29 @@ move the doc.
   leave the doc: App.svelte sends every unclaimed Escape back to the PR
   list.
 - When the popover opens, the entry for the section you're in is
-  highlighted and scrolled into view within the list. The section
-  you're in is the last listed heading at or above the top of the doc's
-  visible area.
+  highlighted and scrolled into view within the list. The section you're
+  in is the last listed heading at or above the top of the doc's visible
+  area, with two exceptions:
+  - After a jump from the list, it is the section jumped to, while that
+    heading is in view and until a wheel, touch scroll or key press
+    moves the doc. Near the doc's end a heading can't reach the top of
+    the view.
+  - At the very start of a doc that opens with a heading (no text before
+    it), it is that first section, even though padding keeps the heading
+    just below the top.
 - The list is built the first time the popover opens and kept while you
   stay on that doc. Opening a doc renders it fresh from disk, so each
   visit builds a new list.
 - Flyby fix, added at the user's request: a heading named after a page
   property, such as `## Links` or `## Title`, keeps its anchor id. In-doc
-  `#` links to such a heading did nothing before this fix.
+  `#` links to such a heading did nothing before this fix. The fix
+  applies wherever this view renders markdown, including the diff view's
+  rendered toggle, which has the same bug.
 
 ## Non-goals
 
 - No server, API, or schema changes.
-- Nothing in the diff view's rendered-markdown toggle.
+- No Contents button in the diff view's rendered-markdown toggle.
 - No keyboard shortcut.
 - No live tracking of the current section while the popover is open.
 
@@ -67,9 +76,14 @@ move the doc.
 - Rendered headings also contain UI that isn't heading text: the `L<n>`
   line badge (`.rmd-line`) and the hover comment and ask buttons
   (`.rmd-line-actions`). Entry text leaves both out.
-- Only headings at the top level of the doc body are listed. That keeps
-  out headings inside comment cards, which narrow layouts inject into
-  the body, and headings nested in blockquotes or lists.
+- Headings inside a blockquote, a list item, a collapsible `<details>`
+  section, or a comment card aren't listed. Narrow layouts inject comment
+  cards into the body. A closed `<details>` would make a jump show
+  nothing. Headings nested in other wrappers, such as a README's centered
+  title block, are listed. A heading that is only an image reads as the
+  image's alt text. (Set by the final review. The first version listed
+  only the body's direct children, which dropped wrapped titles and broke
+  the anti-goal above.)
 
 ## Approaches
 
