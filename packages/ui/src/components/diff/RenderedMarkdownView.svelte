@@ -8,7 +8,7 @@
     type AnchorSide,
     type AnchorRange,
   } from "./renderedMarkdownAnchors";
-  import { mount, unmount } from "svelte";
+  import { mount, unmount, untrack } from "svelte";
   import DiffComposer from "./DiffComposer.svelte";
   import AIAskComposer from "./AIAskComposer.svelte";
   import ReviewCommentCard from "./ReviewCommentCard.svelte";
@@ -68,6 +68,9 @@
     // yet committed. When set, each rendered per-line anchor span whose line
     // is a member gets a highlight class (see the dedicated $effect below).
     uncommittedLines?: Set<number>;
+    // Called with the doc body once its HTML is in the DOM, and again only if
+    // the doc renders again. Comment and card updates don't count.
+    onrendered?: (body: HTMLElement) => void;
   }
 
   const {
@@ -81,6 +84,7 @@
     docHref,
     openDoc,
     uncommittedLines,
+    onrendered,
   }: Props = $props();
 
   const {
@@ -246,6 +250,18 @@
     return () => {
       cancelled = true;
     };
+  });
+
+  // Tell the host the doc body has rendered. Effects run after the DOM
+  // updates, so the body already holds the new HTML. Depends on the doc and
+  // the body element only, so cards and comments don't re-fire it. The call
+  // is untracked: whatever the host reads in its handler must not become a
+  // dependency here, or a handler that writes state it reads would loop.
+  $effect(() => {
+    void doc;
+    const body = bodyEl;
+    if (!body || !onrendered) return;
+    untrack(() => onrendered(body));
   });
 
   // Mermaid diagrams: ```mermaid code blocks are emitted as .rmd-mermaid

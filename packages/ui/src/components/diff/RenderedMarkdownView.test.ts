@@ -101,7 +101,11 @@ function makeStores(opts: { reviewThreads?: ReviewThread[] } = {}) {
   return { diff, ai, detail, reviewThreads, worktreeSession, draftChat };
 }
 
-function renderViewWithStores(stores: ReturnType<typeof makeStores>, commentLayout?: "inline" | "gutter") {
+function renderViewWithStores(
+  stores: ReturnType<typeof makeStores>,
+  commentLayout?: "inline" | "gutter",
+  extra: Record<string, unknown> = {},
+) {
   return render(RenderedMarkdownView, {
     props: {
       owner: "local",
@@ -111,6 +115,7 @@ function renderViewWithStores(stores: ReturnType<typeof makeStores>, commentLayo
       sha: "abc",
       hunks: [],
       ...(commentLayout ? { commentLayout } : {}),
+      ...extra,
     },
     context: new Map([[STORES_KEY, stores]]),
   });
@@ -1215,5 +1220,45 @@ describe("RenderedMarkdownView", () => {
     // Sanity: the anchors did render.
     expect(container.querySelectorAll(".rmd-anchor").length).toBeGreaterThan(0);
     expect(container.querySelector(".rmd-uncommitted")).toBeNull();
+  });
+});
+
+describe("RenderedMarkdownView onrendered", () => {
+  it("hands the host the doc body only once the doc has loaded", async () => {
+    let resolve!: (res: Response) => void;
+    globalThis.fetch = vi.fn(() => new Promise<Response>((r) => (resolve = r)));
+    const onrendered = vi.fn();
+    renderViewWithStores(makeStores(), undefined, { onrendered });
+    await settle();
+    expect(onrendered).not.toHaveBeenCalled();
+
+    resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: "# Guide\n\n## Install\n", truncated: false }),
+    } as unknown as Response);
+    await settle();
+    expect(onrendered).toHaveBeenCalledTimes(1);
+    const body = onrendered.mock.calls[0]![0] as HTMLElement;
+    expect(body.classList.contains("rmd-body")).toBe(true);
+    expect(body.querySelector("h2")?.id).toBe("install");
+  });
+
+  it("does not count a new draft comment as a render", async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: "# Guide\n\nSome text.\n", truncated: false }),
+    }) as unknown as Response);
+    const stores = makeStores();
+    stores.diff.setActivePR("local", "demo", 1);
+    const onrendered = vi.fn();
+    const { container } = renderViewWithStores(stores, undefined, { onrendered });
+    await settle();
+    stores.diff.addDraftComment({ path: "doc.md", line: 3, side: "RIGHT", commitSha: "abc", body: "a draft" });
+    await settle();
+    // The draft really landed (its inline card mounted), so the view did update.
+    expect(container.querySelector(".rmd-thread-wrap")).toBeTruthy();
+    expect(onrendered).toHaveBeenCalledTimes(1);
   });
 });
