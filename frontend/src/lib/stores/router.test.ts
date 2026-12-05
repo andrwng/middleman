@@ -102,6 +102,27 @@ describe("router /pulls/.../doc route", () => {
   });
 });
 
+describe("router history steps", () => {
+  beforeEach(() => {
+    navigate("/pulls");
+  });
+
+  it("stays on the page when Back or Forward only changes the #fragment", () => {
+    navigate("/pulls/local/redpanda/8/doc?path=a.md");
+    const before = getRoute();
+    history.pushState(null, "", window.location.pathname + window.location.search + "#setup");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(getRoute()).toBe(before);
+  });
+
+  it("routes again when Back or Forward changes the page", () => {
+    navigate("/pulls/local/redpanda/8/doc?path=a.md");
+    history.pushState(null, "", "/pulls/local/redpanda/8/doc?path=b.md");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(getRoute()).toMatchObject({ docPath: "b.md" });
+  });
+});
+
 describe("router basic routes", () => {
   it("parses /pulls as list view", () => {
     navigate("/pulls");

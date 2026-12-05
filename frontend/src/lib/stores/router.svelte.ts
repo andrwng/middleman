@@ -213,6 +213,14 @@ let route = $state<Route>(
   parseRoute(window.location.pathname + window.location.search),
 );
 
+// The URL the route was parsed from, without its #fragment. See the popstate
+// listener for why a step that changes only the fragment keeps the route.
+let routedUrl = currentUrl();
+
+function currentUrl(): string {
+  return window.location.pathname + window.location.search;
+}
+
 // Fire onRouteChange for the initial route after the module loads.
 // Deferred so the embedder has time to set up the callback.
 if (typeof window !== "undefined") {
@@ -249,6 +257,7 @@ export function buildItemRoute(
 export function navigate(path: string, state?: Record<string, unknown>): void {
   const fullPath = basePrefix + path;
   history.pushState(state ?? null, "", fullPath);
+  routedUrl = currentUrl();
   route = parseRoute(fullPath);
   fireMiddlemanNavigateEvent(route);
   fireRouteChange(route);
@@ -332,6 +341,7 @@ function fireRouteChange(r: Route): void {
 export function replaceUrl(path: string): void {
   const fullPath = basePrefix + path;
   history.replaceState(null, "", fullPath);
+  routedUrl = currentUrl();
   route = parseRoute(fullPath);
   fireRouteChange(route);
 }
@@ -339,9 +349,15 @@ export function replaceUrl(path: string): void {
 // Listen for browser back/forward.
 if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
-    route = parseRoute(
-      window.location.pathname + window.location.search,
-    );
+    // A step that changes only the #fragment stays on the same page, as it
+    // does in a browser. Parsing the route again would build a new route
+    // object, and everything that reads the route would run again: the open
+    // doc would be fetched and rendered again from the top. Docs mode restores
+    // its own scroll position for these steps.
+    const url = currentUrl();
+    if (url === routedUrl) return;
+    routedUrl = url;
+    route = parseRoute(url);
     fireRouteChange(route);
   });
 }
