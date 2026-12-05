@@ -15,6 +15,8 @@ const LOCAL_DIAGRAM_CONTENT = "# Diagram\n\n```mermaid\ngraph TD;\n  A-->B;\n```
 const LOCAL_LINKS_CONTENT =
   "# Top\n\n[jump to details](#details) or [see the readme](README.md)\n\n" +
   "[jump to title](#title)\n\n" +
+  // A link to a section of this same doc written with its file name.
+  "[title by filename](links.md#title)\n\n" +
   "Filler paragraph for scroll distance.\n\n".repeat(40) +
   "## Details\n\nThe details section.\n\n" +
   // "title" names a document property, so DOMPurify used to strip this

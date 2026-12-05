@@ -684,7 +684,8 @@ test("doc contents: lists headings three levels deep and jumps to a section", as
   await toc.getByRole("link", { name: "Chapter 20", exact: true }).click();
   await expect(toc).toHaveCount(0);
   await expect(chapter).toBeInViewport();
-  expect(new URL(page.url()).hash).toBe("");
+  // Like a link to a section, the jump puts the section in the URL.
+  await expect(page).toHaveURL(/\/doc\?path=outline\.md#chapter-20$/);
 });
 
 test("doc contents: reaches a heading that has no id", async ({ page }) => {
@@ -770,4 +771,131 @@ test("doc contents: at the top of the doc the title is marked, in the same color
   await contentsButton(page).click();
   await expect(current).toHaveText("Chapter 18");
   expect(await current.evaluate((el) => getComputedStyle(el).color)).toBe(titleColor);
+});
+
+// Counts the requests for the doc's content (blob) and its working-tree diff,
+// so a test can tell whether a step fetched and rendered the doc again.
+function countDocFetches(page: Page): { blob: number; diff: number } {
+  const counts = { blob: 0, diff: 0 };
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith("/blob")) counts.blob += 1;
+    else if (pathname.endsWith("/diff")) counts.diff += 1;
+  });
+  return counts;
+}
+
+const docPanel = (page: Page) => page.locator(".doc-body");
+const docScrollTop = (page: Page) => docPanel(page).evaluate((el) => el.scrollTop);
+
+// How far the doc panel's scroll position is from `top`, for polling.
+const distanceFrom = (page: Page, top: number) => async () =>
+  Math.abs((await docScrollTop(page)) - top);
+
+// Wait for a smooth scroll to finish: two reads of the position 100ms apart agree.
+async function waitForScrollToSettle(page: Page): Promise<void> {
+  let last = -1;
+  await expect
+    .poll(
+      async () => {
+        const now = await docScrollTop(page);
+        const settled = now === last;
+        last = now;
+        return settled;
+      },
+      { intervals: [100] },
+    )
+    .toBe(true);
+}
+
+test("doc contents: Back returns to where you were before a jump, and Forward to the section, without reloading the doc", async ({ page }) => {
+  const fetches = countDocFetches(page);
+  await gotoOutline(page);
+  const start = await docPanel(page).evaluate((el) => {
+    el.scrollTop = 1500;
+    return el.scrollTop;
+  });
+  expect(start).toBeGreaterThan(0);
+
+  await contentsButton(page).click();
+  await page.getByRole("navigation", { name: "Contents" }).getByRole("link", { name: "Chapter 20", exact: true }).click();
+  await expect(page).toHaveURL(/outline\.md#chapter-20$/);
+  const chapter = page.locator("#chapter-20");
+  await expect(chapter).toBeInViewport();
+  await waitForScrollToSettle(page);
+  const diffs = fetches.diff;
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/doc\?path=outline\.md$/);
+  await expect.poll(distanceFrom(page, start)).toBeLessThanOrEqual(1);
+  await expect(chapter).not.toBeInViewport();
+
+  await page.goForward();
+  await expect(page).toHaveURL(/outline\.md#chapter-20$/);
+  await expect(chapter).toBeInViewport();
+
+  expect(fetches.blob).toBe(1);
+  expect(fetches.diff).toBe(diffs);
+});
+
+test("doc view: a same-doc link goes into the URL, and Back returns to where you were", async ({ page }) => {
+  const fetches = countDocFetches(page);
+  await page.goto(linksRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Top");
+  // Scroll the link to the top of the panel, so the click below doesn't
+  // need to scroll it into view first.
+  const link = page.getByRole("link", { name: "jump to details" });
+  await link.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const start = await docScrollTop(page);
+  expect(start).toBeGreaterThan(0);
+
+  await link.click();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md#details$/);
+  const details = page.locator("#details");
+  await expect(details).toBeInViewport();
+  await waitForScrollToSettle(page);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md$/);
+  await expect.poll(distanceFrom(page, start)).toBeLessThanOrEqual(1);
+  await expect(details).not.toBeInViewport();
+  expect(fetches.blob).toBe(1);
+});
+
+test("doc view: a link to a section of this doc by file name jumps in place", async ({ page }) => {
+  const fetches = countDocFetches(page);
+  await page.goto(linksRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Top");
+  const title = page.locator(".rmd-body #title");
+  await expect(title).not.toBeInViewport();
+  await page.getByRole("link", { name: "title by filename" }).click();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md#title$/);
+  await expect(title).toBeInViewport();
+  expect(fetches.blob).toBe(1);
+});
+
+test("doc view: Back from another doc, then Back again within it, restores where you were", async ({ page }) => {
+  await page.goto(linksRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Top");
+  const link = page.getByRole("link", { name: "jump to details" });
+  await link.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const start = await docScrollTop(page);
+  expect(start).toBeGreaterThan(0);
+  await link.click();
+  await expect(page).toHaveURL(/links\.md#details$/);
+  await waitForScrollToSettle(page);
+
+  await page.getByRole("link", { name: "see the readme" }).click();
+  await expect(page).toHaveURL(/\/doc\?path=README\.md$/);
+  await expect(page.locator(".rmd-body")).toContainText("Hello");
+
+  // Back to the other doc: it opens again, at the section in its URL.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md#details$/);
+  await expect(page.locator("#details")).toBeInViewport();
+
+  // Back again, within that doc: to the spot before the jump.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md$/);
+  await expect.poll(distanceFrom(page, start)).toBeLessThanOrEqual(1);
 });

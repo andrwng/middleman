@@ -3,6 +3,7 @@
   import RenderedMarkdownView from "../diff/RenderedMarkdownView.svelte";
   import ReviewPanel from "../diff/ReviewPanel.svelte";
   import DocContents from "./DocContents.svelte";
+  import { createDocHistory, type DocHistory } from "./docHistory.js";
   import { WORKING_TREE_SENTINEL } from "../../utils/worktreeSentinel.js";
   import { getNavigate, getStores } from "../../context.js";
 
@@ -29,6 +30,25 @@
   function onDocRendered(body: HTMLElement): void {
     renderedBody = body;
     docRenders += 1;
+  }
+
+  // Jumps within the doc, from Contents or from a link, go into history the
+  // way a link to a section does, so Back and Forward retrace them. Set up
+  // once the doc's scroll container exists.
+  let docHistory: DocHistory | null = null;
+  $effect(() => {
+    const scroller = docScroller;
+    if (!scroller) return;
+    const created = createDocHistory(scroller);
+    docHistory = created;
+    return () => {
+      created.destroy();
+      if (docHistory === created) docHistory = null;
+    };
+  });
+
+  function onSectionJump(id: string): void {
+    docHistory?.recordJump(id);
   }
 
   // Source lines (1-based, RIGHT/new side) that differ from HEAD — i.e. not
@@ -143,7 +163,7 @@
     <!-- A render can change the headings, so each one starts a fresh
          Contents list: closed, with nothing kept. -->
     {#key docRenders}
-      <DocContents body={renderedBody} scroller={docScroller} />
+      <DocContents body={renderedBody} scroller={docScroller} onjump={onSectionJump} />
     {/key}
     <button
       class="doc-review"
@@ -176,6 +196,7 @@
       docHref={docHrefFor}
       {openDoc}
       onrendered={onDocRendered}
+      onsectionjump={onSectionJump}
     />
   </div>
 </div>

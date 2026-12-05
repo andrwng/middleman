@@ -4,6 +4,8 @@ import { tick } from "svelte";
 import DocContents from "./DocContents.svelte";
 
 let scroller: HTMLElement;
+// The host's history hook: called with the entry's id before each jump.
+let onjump: ReturnType<typeof vi.fn>;
 
 function docBody(html: string): HTMLElement {
   const body = document.createElement("div");
@@ -33,13 +35,14 @@ const toc = () => screen.queryByRole("navigation", { name: "Contents" });
 const scrolledTo = () => vi.mocked(Element.prototype.scrollIntoView).mock.contexts;
 
 function renderContents(body: HTMLElement | null) {
-  return render(DocContents, { props: { body, scroller } });
+  return render(DocContents, { props: { body, scroller, onjump } });
 }
 
 beforeEach(() => {
   scroller = document.createElement("div");
   document.body.appendChild(scroller);
   Element.prototype.scrollIntoView = vi.fn();
+  onjump = vi.fn();
 });
 
 afterEach(() => {
@@ -80,12 +83,23 @@ describe("DocContents", () => {
     expect(document.activeElement).toBe(toggle());
   });
 
+  it("reports each jump before it scrolls, so history can save the spot it leaves", async () => {
+    renderContents(docBody(DOC));
+    await fireEvent.click(toggle());
+    await fireEvent.click(screen.getByRole("link", { name: "Install" }));
+    expect(onjump.mock.calls).toEqual([["install"]]);
+    expect(onjump.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(Element.prototype.scrollIntoView).mock.invocationCallOrder[0]!,
+    );
+  });
+
   it("leaves a modified click to the browser", async () => {
     renderContents(docBody(DOC));
     await fireEvent.click(toggle());
     const notPrevented = await fireEvent.click(screen.getByRole("link", { name: "Install" }), { metaKey: true });
     expect(notPrevented).toBe(true);
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(onjump).not.toHaveBeenCalled();
     expect(toc()).not.toBeNull();
   });
 
@@ -96,6 +110,8 @@ describe("DocContents", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Appendix" }));
     expect(scrolledTo()).toHaveLength(1);
     expect(scrolledTo()[0]).toBe(body.querySelector("h2:not([id])"));
+    // No id, so no section for the URL.
+    expect(onjump.mock.calls).toEqual([[""]]);
   });
 
   it("closes on Escape without letting the app see it, and refocuses the button", async () => {
@@ -214,6 +230,7 @@ describe("DocContents current section at the ends of a doc", () => {
     ["a wheel", () => fireEvent.wheel(scroller)],
     ["a touch scroll", () => fireEvent.touchMove(scroller)],
     ["a key press in the doc", () => fireEvent.keyDown(document.body, { key: "PageUp" })],
+    ["Back or Forward", () => window.dispatchEvent(new PopStateEvent("popstate"))],
   ])("forgets the jump after %s", async (_input, scrollTheDoc) => {
     const body = docBody(DOC);
     renderContents(body);

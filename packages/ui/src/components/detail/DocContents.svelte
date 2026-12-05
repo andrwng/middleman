@@ -17,8 +17,11 @@
     body: HTMLElement | null;
     // The doc's scroll container. Its top edge decides the section you're in.
     scroller: HTMLElement | null;
+    // Called with the entry's id ("" for a heading with no id) just before a
+    // jump scrolls, so the host can record the jump in history.
+    onjump: (id: string) => void;
   }
-  const { body, scroller }: Props = $props();
+  const { body, scroller, onjump }: Props = $props();
 
   let open = $state(false);
   let entries = $state.raw<OutlineEntry[] | null>(null);
@@ -51,6 +54,8 @@
     scroller?.addEventListener("wheel", forget, { passive: true, signal: watch.signal });
     scroller?.addEventListener("touchmove", forget, { passive: true, signal: watch.signal });
     document.addEventListener("keydown", forget, { signal: watch.signal });
+    // Back and Forward move the doc too.
+    window.addEventListener("popstate", forget, { signal: watch.signal });
   }
 
   onDestroy(() => forgetJump?.abort());
@@ -104,6 +109,7 @@
     event.preventDefault();
     close();
     rememberJump(index);
+    onjump(entry.id);
     entry.el.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
