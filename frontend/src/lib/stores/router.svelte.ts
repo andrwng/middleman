@@ -214,7 +214,10 @@ let route = $state<Route>(
 );
 
 // The URL the route was parsed from, without its #fragment. See the popstate
-// listener for why a step that changes only the fragment keeps the route.
+// listener for why a step on a doc page that changes only the fragment keeps
+// the route. Code that rewrites the URL with history.replaceState directly
+// leaves this stale. Docs mode makes no such writes, which is why only doc
+// pages rely on it.
 let routedUrl = currentUrl();
 
 function currentUrl(): string {
@@ -349,13 +352,17 @@ export function replaceUrl(path: string): void {
 // Listen for browser back/forward.
 if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
-    // A step that changes only the #fragment stays on the same page, as it
-    // does in a browser. Parsing the route again would build a new route
-    // object, and everything that reads the route would run again: the open
-    // doc would be fetched and rendered again from the top. Docs mode restores
-    // its own scroll position for these steps.
+    // On a doc page, a step that changes only the #fragment is a jump within
+    // the doc, and it stays on the page, as it does in a browser. Parsing the
+    // route again would build a new route object, and everything that reads
+    // the route would run again: the doc would be fetched and rendered again
+    // from the top. Docs mode restores its own scroll position for these
+    // steps. Other pages route every step as before: they rewrite their query
+    // string directly (the Activity drawer and filters), so routedUrl can be
+    // stale there, and a step back to an older query would look like one that
+    // changes only the fragment.
     const url = currentUrl();
-    if (url === routedUrl) return;
+    if (url === routedUrl && route.page === "pulls" && route.docPath) return;
     routedUrl = url;
     route = parseRoute(url);
     fireRouteChange(route);
