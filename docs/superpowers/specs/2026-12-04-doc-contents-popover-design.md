@@ -21,8 +21,10 @@ move the doc.
   `##` through `####`. Entries are indented by level and shown as plain
   text. A long list scrolls inside the popover.
 - Clicking an entry closes the popover and smooth-scrolls the doc to
-  that heading. The URL doesn't change, the same as an in-doc `#` link
-  today.
+  that heading. The jump goes into the URL and history, as a link does,
+  so Back returns to where you were. The first version left the URL
+  alone, the same as an in-doc `#` link did then. See
+  `2026-12-04-doc-anchor-history-design.md`.
 - Escape or a click outside closes the popover. Escape must not also
   leave the doc: App.svelte sends every unclaimed Escape back to the PR
   list.
