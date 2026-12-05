@@ -95,6 +95,10 @@
     // Called with the doc body once its HTML is in the DOM, and again only if
     // the doc renders again. Comment and card updates don't count.
     onrendered?: (body: HTMLElement) => void;
+    // Docs mode: called with a section's id just before a link to a section
+    // of this doc scrolls there, so the host can record the jump in history.
+    // Unset in the diff view, where such a link only scrolls.
+    onsectionjump?: (id: string) => void;
   }
 
   const {
@@ -109,6 +113,7 @@
     openDoc,
     uncommittedLines,
     onrendered,
+    onsectionjump,
   }: Props = $props();
 
   const {
@@ -192,27 +197,52 @@
     const a = (e.target as HTMLElement).closest("a");
     if (!a || !bodyEl) return;
     // Cross-document link → open the target doc in docs mode (client-side).
+    // A link to a section of this same doc jumps there instead, as `#id`
+    // does, rather than opening the doc again.
     const docPath = a.dataset.docPath;
     if (docPath && openDoc) {
       e.preventDefault();
-      openDoc(docPath, a.dataset.docFragment);
+      const fragment = a.dataset.docFragment;
+      const id = docPath === path && fragment ? decodeFragment(fragment) : null;
+      const section = id === null ? null : sectionById(id);
+      if (id !== null && section) {
+        jumpTo(section, id);
+      } else {
+        openDoc(docPath, fragment);
+      }
       return;
     }
     // Same-document anchor → scroll to the section.
     const href = a.getAttribute("href");
     if (!href || href.length < 2 || !href.startsWith("#")) return;
-    let id: string;
+    const id = decodeFragment(href.slice(1));
+    const target = id === null ? null : sectionById(id);
+    if (id === null || !target) return;
+    e.preventDefault();
+    jumpTo(target, id);
+  }
+
+  // Scroll to a section of this doc. In docs mode the host first records the
+  // jump in history.
+  function jumpTo(target: Element, id: string): void {
+    onsectionjump?.(id);
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // A URL fragment as an element id, or null when its escapes are malformed.
+  function decodeFragment(fragment: string): string | null {
     try {
-      id = decodeURIComponent(href.slice(1));
+      return decodeURIComponent(fragment);
     } catch {
-      return;
+      return null;
     }
+  }
+
+  // The element in the doc body with this id, or null.
+  function sectionById(id: string): Element | null {
     // Attribute selector (with the two chars that break a quoted value escaped)
     // rather than CSS.escape, which isn't available in every environment.
-    const target = bodyEl.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`);
-    if (!target) return;
-    e.preventDefault();
-    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    return bodyEl?.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`) ?? null;
   }
 
   $effect(() => {
@@ -254,15 +284,8 @@
       if (cancelled || !bodyEl) return;
       const hash = window.location.hash;
       if (hash.length < 2) return;
-      let id: string;
-      try {
-        id = decodeURIComponent(hash.slice(1));
-      } catch {
-        return;
-      }
-      bodyEl
-        .querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`)
-        ?.scrollIntoView({ block: "start" });
+      const id = decodeFragment(hash.slice(1));
+      if (id !== null) sectionById(id)?.scrollIntoView({ block: "start" });
     };
     // Defer past layout so a just-rendered (possibly tall) doc scrolls to the
     // correct offset — two frames = after the next layout+paint.

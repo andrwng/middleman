@@ -1303,3 +1303,73 @@ describe("RenderedMarkdownView heading anchors", () => {
     expect(container.querySelector(".rmd-body img")?.hasAttribute("name")).toBe(false);
   });
 });
+
+describe("RenderedMarkdownView same-doc jumps", () => {
+  function serve(content: string): void {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content, truncated: false }),
+    }) as unknown as Response);
+  }
+
+  // A plain left click. Returns whether a handler prevented its default.
+  function click(link: Element): boolean {
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    link.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  const docHref = (p: string) => `/pulls/local/demo/1/doc?path=${encodeURIComponent(p)}`;
+
+  it("(docs mode) a same-doc link reports the jump, then scrolls", async () => {
+    serve("[go](#links)\n\n## Links\n");
+    const onsectionjump = vi.fn();
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    const { container } = renderViewWithStores(makeStores(), undefined, { onsectionjump });
+    await settle();
+    expect(click(container.querySelector('a[href="#links"]')!)).toBe(true);
+    expect(onsectionjump).toHaveBeenCalledWith("links");
+    expect(scroll.mock.contexts.at(-1)).toBe(container.querySelector("#links"));
+    expect(onsectionjump.mock.invocationCallOrder[0]).toBeLessThan(
+      scroll.mock.invocationCallOrder.at(-1)!,
+    );
+  });
+
+  it("(docs mode) a link to a section of this doc by filename jumps in place", async () => {
+    serve("[t](doc.md#title)\n\n## Title\n");
+    const onsectionjump = vi.fn();
+    const openDoc = vi.fn();
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    const { container } = renderViewWithStores(makeStores(), undefined, {
+      onsectionjump,
+      openDoc,
+      docHref,
+    });
+    await settle();
+    expect(click(container.querySelector('a[data-doc-path="doc.md"]')!)).toBe(true);
+    expect(openDoc).not.toHaveBeenCalled();
+    expect(onsectionjump).toHaveBeenCalledWith("title");
+    expect(scroll.mock.contexts.at(-1)).toBe(container.querySelector("#title"));
+  });
+
+  it("(docs mode) a link to this doc with no section, or to a missing one, still opens the doc", async () => {
+    serve("[top](doc.md) and [gone](doc.md#nope)\n\n## Title\n");
+    const onsectionjump = vi.fn();
+    const openDoc = vi.fn();
+    const { container } = renderViewWithStores(makeStores(), undefined, {
+      onsectionjump,
+      openDoc,
+      docHref,
+    });
+    await settle();
+    const [top, gone] = Array.from(container.querySelectorAll('a[data-doc-path="doc.md"]'));
+    click(top!);
+    click(gone!);
+    expect(openDoc.mock.calls).toEqual([
+      ["doc.md", undefined],
+      ["doc.md", "nope"],
+    ]);
+    expect(onsectionjump).not.toHaveBeenCalled();
+  });
+});
