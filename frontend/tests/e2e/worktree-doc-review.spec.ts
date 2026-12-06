@@ -1091,3 +1091,30 @@ test("doc comments: clicking inside a floating thread, on its text or Edit, keep
   await expect(thread.locator(".review-thread__edit textarea")).toBeVisible();
   await expectTopGap(page, thread, 8);
 });
+
+test("doc comments: a block's buttons beside a floating comment still take clicks", async ({ page }) => {
+  await gotoOutline(page);
+  const intro = page.locator(".rmd-body > p.rmd-block", { hasText: "Intro." });
+  const composer = await startComment(page, intro, "About the intro");
+  const before = await composer.getAttribute("data-gutter-key");
+  await scrollPanel(page, 1200);
+  await expectTopGap(page, composer, 8);
+
+  // The blocks' buttons reach into the gutter, so one beside the floating
+  // comment sits under its wrapper.
+  const beside = await page.evaluate(() => {
+    const card = document.querySelector('[data-gutter-key^="composer:"]')!.getBoundingClientRect();
+    return Array.from(document.querySelectorAll(".rmd-body > .rmd-block")).findIndex((block) => {
+      const add = block.querySelector(".rmd-add-comment-btn")?.getBoundingClientRect();
+      return !!add && add.top > card.top && add.bottom < card.bottom && add.left + add.width / 2 > card.left;
+    });
+  });
+  expect(beside).toBeGreaterThanOrEqual(0);
+  const block = page.locator(".rmd-body > .rmd-block").nth(beside);
+  await block.hover();
+  // A plain mouse click where the button is: Playwright's own click would
+  // scroll the button out from under the comment first.
+  const add = (await block.locator(".rmd-add-comment-btn").boundingBox())!;
+  await page.mouse.click(add.x + add.width / 2, add.y + add.height / 2);
+  await expect(page.locator('[data-gutter-key^="composer:"]')).not.toHaveAttribute("data-gutter-key", before!);
+});

@@ -272,6 +272,13 @@
     right: auto;
     z-index: 4;
     filter: drop-shadow(0 4px 12px color-mix(in srgb, #000 30%, transparent));
+    /* The wrapper spans the gutter, but its cards keep a wide left margin,
+       and the buttons of the blocks beside it reach into the gutter. Raised
+       over them, the empty wrapper would take their clicks. */
+    pointer-events: none;
+  }
+  .comment-gutter__entry--floating > :global(*) {
+    pointer-events: auto;
   }
 
   .comment-gutter__entry--hidden {
