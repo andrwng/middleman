@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { getCreatedReviewThreads, getReviewThreadsRequests, mockApi } from "./support/mockApi";
 
@@ -898,4 +898,131 @@ test("doc view: Back from another doc, then Back again within it, restores where
   await page.goBack();
   await expect(page).toHaveURL(/\/doc\?path=links\.md$/);
   await expect.poll(distanceFrom(page, start)).toBeLessThanOrEqual(1);
+});
+
+// The comment you're writing floats: it stays inside the doc panel as you
+// scroll, until you save, cancel or send.
+
+const longBlockRoute = `/pulls/${LOCAL_OWNER}/${LOCAL_REPO}/${LOCAL_ID}/doc?path=long-block.md`;
+const listBlock = (page: Page) => page.locator(".rmd-body > ul.rmd-block");
+
+async function gotoLongBlock(page: Page): Promise<void> {
+  await page.goto(longBlockRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Item 120");
+}
+
+// Open a new comment on the block, type into it, and wait for the panel to
+// settle after the comment box scrolls into view.
+async function startComment(page: Page, block: Locator, text: string): Promise<Locator> {
+  await block.hover();
+  await block.locator(".rmd-add-comment-btn").click();
+  const composer = page.locator('[data-gutter-key^="composer:"]');
+  await composer.locator("textarea").fill(text);
+  await waitForScrollToSettle(page);
+  return composer;
+}
+
+async function scrollPanel(page: Page, top: number): Promise<void> {
+  await docPanel(page).evaluate((el, t) => el.scrollTo({ top: t, behavior: "instant" }), top);
+}
+
+// How far the box's top sits below the panel's top edge, and its bottom
+// above the panel's bottom edge.
+async function gaps(page: Page, box: Locator): Promise<{ top: number; bottom: number }> {
+  const panel = (await docPanel(page).boundingBox())!;
+  const card = (await box.boundingBox())!;
+  return { top: card.y - panel.y, bottom: panel.y + panel.height - (card.y + card.height) };
+}
+
+async function expectTopGap(page: Page, box: Locator, gap: number): Promise<void> {
+  await expect.poll(async () => Math.abs((await gaps(page, box)).top - gap)).toBeLessThanOrEqual(1);
+}
+
+async function expectBottomGap(page: Page, box: Locator, gap: number): Promise<void> {
+  await expect.poll(async () => Math.abs((await gaps(page, box)).bottom - gap)).toBeLessThanOrEqual(1);
+}
+
+// The box is wholly above the panel: scrolled out of view at its own spot.
+async function expectAbovePanel(page: Page, box: Locator): Promise<void> {
+  await expect
+    .poll(async () => {
+      const panel = (await docPanel(page).boundingBox())!;
+      const card = (await box.boundingBox())!;
+      return card.y + card.height <= panel.y;
+    })
+    .toBe(true);
+}
+
+// The box's offset from the top of the block it comments on.
+async function offsetFrom(block: Locator, box: Locator): Promise<number> {
+  return (await box.boundingBox())!.y - (await block.boundingBox())!.y;
+}
+
+test("doc comments: the comment you're writing stays in view as you scroll down its block, and after you click into the doc", async ({ page }) => {
+  await gotoLongBlock(page);
+  const list = listBlock(page);
+  const composer = await startComment(page, list, "Is this list complete?");
+  const offset = await offsetFrom(list, composer);
+
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, composer, 8);
+
+  await page.getByText("Item 70", { exact: true }).click();
+  await expect(composer.locator("textarea")).not.toBeFocused();
+  await expectTopGap(page, composer, 8);
+
+  // Back at the block, the comment sits at its spot again.
+  await scrollPanel(page, 0);
+  await expect.poll(async () => Math.abs((await offsetFrom(list, composer)) - offset)).toBeLessThanOrEqual(1);
+});
+
+test("doc comments: a comment whose block is below the view waits at the bottom edge", async ({ page }) => {
+  await gotoLongBlock(page);
+  const last = page.locator(".rmd-body > p.rmd-block", { hasText: "The last paragraph." });
+  const composer = await startComment(page, last, "A closing note");
+
+  await scrollPanel(page, 0);
+  await expectBottomGap(page, composer, 8);
+});
+
+test("doc comments: the comment stays in view through a Contents jump", async ({ page }) => {
+  await gotoLongBlock(page);
+  const composer = await startComment(page, listBlock(page), "Compare with the end");
+
+  await contentsButton(page).click();
+  await page.getByRole("navigation", { name: "Contents" }).getByRole("link", { name: "Later", exact: true }).click();
+  await waitForScrollToSettle(page);
+  await expectTopGap(page, composer, 8);
+});
+
+test("doc comments: a comment taller than the panel keeps its top in view", async ({ page }) => {
+  await gotoLongBlock(page);
+  const composer = await startComment(page, listBlock(page), "A long comment");
+  await composer.locator("textarea").evaluate((el) => {
+    el.style.height = `${el.closest(".doc-body")!.clientHeight + 400}px`;
+  });
+
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, composer, 8);
+});
+
+test("doc comments: saving ends the float, and editing the draft floats it again until you cancel", async ({ page }) => {
+  await gotoLongBlock(page);
+  const composer = await startComment(page, listBlock(page), "First thought");
+  await scrollPanel(page, 1500);
+  await composer.locator("button", { hasText: "Save draft" }).click();
+  await expect(composer).toHaveCount(0);
+  // The draft sits at its block's spot, out of view above.
+  const draft = page.locator('[data-gutter-key^="block:"]');
+  await expectAbovePanel(page, draft);
+
+  await scrollPanel(page, 0);
+  await draft.getByRole("button", { name: "Edit pending comment" }).click();
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, draft, 8);
+  await page.getByText("Item 70", { exact: true }).click();
+  await expectTopGap(page, draft, 8);
+
+  await draft.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expectAbovePanel(page, draft);
 });
