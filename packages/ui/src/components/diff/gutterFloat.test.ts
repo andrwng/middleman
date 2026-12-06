@@ -26,16 +26,17 @@ function setup(composerKind = "composer-diff") {
   document.body.innerHTML = `
     <div class="comment-gutter">
       <div class="comment-gutter__entry" data-gutter-key="${A}" data-gutter-kind="cards">
-        <textarea></textarea><button>Send</button>
+        <p>A thread's comment</p><textarea></textarea><button>Send</button>
       </div>
       <div class="comment-gutter__entry" data-gutter-key="${B}" data-gutter-kind="cards">
-        <textarea></textarea><button>Send</button>
+        <p>Another thread's comment</p><textarea></textarea><button>Send</button>
       </div>
       <div class="comment-gutter__entry" data-gutter-key="${C}" data-gutter-kind="${composerKind}">
         <textarea></textarea><button>Cancel</button>
       </div>
     </div>
-    <button id="outside">Contents</button>`;
+    <button id="outside">Contents</button>
+    <p id="doc">The doc's text</p>`;
   const gutter = document.querySelector<HTMLElement>(".comment-gutter")!;
   const entry = (key: string) => gutter.querySelector<HTMLElement>(`[data-gutter-key="${key}"]`)!;
   return {
@@ -43,12 +44,19 @@ function setup(composerKind = "composer-diff") {
     entry,
     box: (key: string) => entry(key).querySelector("textarea")!,
     button: (key: string) => entry(key).querySelector("button")!,
+    text: (key: string) => entry(key).querySelector("p")!,
     outside: document.querySelector<HTMLButtonElement>("#outside")!,
+    doc: document.querySelector<HTMLElement>("#doc")!,
   };
 }
 
 function track(gutter: HTMLElement): void {
   tracker = trackFloatingEntry(gutter, onchange);
+}
+
+// A press of the mouse or a finger, which comes before any change of focus.
+function press(el: Element): void {
+  el.dispatchEvent(new Event("pointerdown", { bubbles: true }));
 }
 
 // Let MutationObserver callbacks run.
@@ -128,6 +136,40 @@ describe("trackFloatingEntry", () => {
     expect(floats()).toEqual([A]);
     g.button(A).focus();
     g.button(A).blur();
+    expect(floats()).toEqual([A, null]);
+  });
+
+  it("keeps floating when you click on the card's text", () => {
+    const g = setup();
+    track(g.gutter);
+    g.box(A).focus();
+    // The text takes no focus, so the cursor goes to nothing.
+    press(g.text(A));
+    g.box(A).blur();
+    expect(floats()).toEqual([A]);
+  });
+
+  it("keeps floating when a control you click in the card goes away, as Edit does", async () => {
+    const g = setup();
+    track(g.gutter);
+    g.box(A).focus();
+    press(g.button(A));
+    g.button(A).focus();
+    // Chrome blurs the control as it's removed; other browsers don't.
+    g.button(A).dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    g.button(A).remove();
+    await flush();
+    expect(floats()).toEqual([A]);
+  });
+
+  it("stops floating when you then click outside the card, with its box empty", () => {
+    const g = setup();
+    track(g.gutter);
+    g.box(A).focus();
+    press(g.text(A));
+    g.box(A).blur();
+    expect(floats()).toEqual([A]);
+    press(g.doc);
     expect(floats()).toEqual([A, null]);
   });
 

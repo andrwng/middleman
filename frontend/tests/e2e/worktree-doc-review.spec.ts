@@ -1073,3 +1073,21 @@ test("doc comments: saving ends the float, and editing the draft floats it again
   await draft.getByRole("button", { name: "Cancel", exact: true }).click();
   await expectAbovePanel(page, draft);
 });
+
+test("doc comments: clicking inside a floating thread, on its text or Edit, keeps it floating", async ({ page }) => {
+  seedReviewThread({ path: "long-block.md", line: 10 });
+  await gotoLongBlock(page);
+  const thread = page.locator('[data-gutter-key^="block:"]');
+  await thread.locator(".review-thread__reply .review-thread__reply-input").click();
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, thread, 8);
+
+  // Text takes no focus, so the click leaves the cursor on nothing.
+  await thread.getByText("seeded thread 1").click();
+  await expectTopGap(page, thread, 8);
+
+  // Edit goes away as the edit box replaces it.
+  await thread.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(thread.locator(".review-thread__edit textarea")).toBeVisible();
+  await expectTopGap(page, thread, 8);
+});

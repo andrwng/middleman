@@ -46,17 +46,33 @@ export function trackFloatingEntry(
     return true;
   }
 
+  // The entry the last press landed in, if any. Clicking something that
+  // takes no focus, such as a card's text, leaves the cursor on nothing. So
+  // does clicking a control that then goes away, as Edit does. Either way
+  // you are still in the card you pressed.
+  let pressed: Element | null = null;
+
   // Whether the floating entry stays afloat, with the cursor now on
   // `focused`, or on nothing.
   function settle(focused: Node | null): void {
     if (!entry || !box) return;
     if (!gutter.contains(entry) || !entry.contains(box)) return float(null, null);
-    if (focused !== null && entry.contains(focused)) return;
+    if (focused !== null ? entry.contains(focused) : pressed === entry) return;
     if (box.value.trim() !== "") return;
     if (entry.dataset.gutterKind !== "cards") return;
     float(null, null);
   }
 
+  // A press comes before any change of focus, and a press on something that
+  // takes no focus changes none, so a press is also where the cursor goes.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      pressed = e.target instanceof Element ? e.target.closest(ENTRY) : null;
+      settle(e.target instanceof Node ? e.target : null);
+    },
+    { capture: true, signal: listening.signal },
+  );
   document.addEventListener(
     "focusin",
     (e) => {
@@ -72,7 +88,9 @@ export function trackFloatingEntry(
     { signal: listening.signal },
   );
   // A box can go away with no focus event, as when Save closes an edit.
-  const watch = new MutationObserver(() => settle(document.activeElement));
+  const watch = new MutationObserver(() =>
+    settle(document.activeElement === document.body ? null : document.activeElement),
+  );
   watch.observe(gutter, { childList: true, subtree: true });
   startAt(document.activeElement);
 
