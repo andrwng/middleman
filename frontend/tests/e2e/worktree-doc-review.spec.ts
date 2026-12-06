@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { getCreatedReviewThreads, getReviewThreadsRequests, mockApi } from "./support/mockApi";
+import { getCreatedReviewThreads, getReviewThreadsRequests, mockApi, seedReviewThread } from "./support/mockApi";
 
 // Local worktree fixture constants — must match mockApi.ts.
 const LOCAL_OWNER = "local";
@@ -995,15 +995,62 @@ test("doc comments: the comment stays in view through a Contents jump", async ({
   await expectTopGap(page, composer, 8);
 });
 
-test("doc comments: a comment taller than the panel keeps its top in view", async ({ page }) => {
+test("doc comments: a comment box taller than the panel keeps its top in view", async ({ page }) => {
   await gotoLongBlock(page);
   const composer = await startComment(page, listBlock(page), "A long comment");
-  await composer.locator("textarea").evaluate((el) => {
+  const box = composer.locator("textarea");
+  await box.evaluate((el) => {
     el.style.height = `${el.closest(".doc-body")!.clientHeight + 400}px`;
   });
 
   await scrollPanel(page, 1500);
-  await expectTopGap(page, composer, 8);
+  await expectTopGap(page, box, 8);
+});
+
+// The box is wholly inside the panel.
+async function expectInPanel(page: Page, box: Locator): Promise<void> {
+  await expect
+    .poll(async () => {
+      const g = await gaps(page, box);
+      return g.top >= -1 && g.bottom >= -1;
+    })
+    .toBe(true);
+}
+
+test("doc comments: replying to a thread taller than the panel keeps the reply box in view as you type", async ({ page }) => {
+  const now = "2026-06-01T00:00:00Z";
+  seedReviewThread({
+    path: "long-block.md",
+    line: 3,
+    comments: [
+      { id: 900, author: "user", body: "Is this intro enough?", created_at: now, sent_to_agent: true },
+      {
+        id: 901,
+        author: "agent",
+        body: "A long answer that wraps across many lines in the gutter. ".repeat(28),
+        created_at: now,
+        sent_to_agent: false,
+      },
+    ],
+  });
+  await gotoLongBlock(page);
+  const thread = page.locator('[data-gutter-key^="block:"]');
+  const reply = thread.locator(".review-thread__reply .review-thread__reply-input");
+  expect((await thread.boundingBox())!.height).toBeGreaterThan((await docPanel(page).boundingBox())!.height);
+
+  await reply.scrollIntoViewIfNeeded();
+  await waitForScrollToSettle(page);
+  await reply.click();
+  await expectInPanel(page, reply);
+  const before = await docScrollTop(page);
+  await page.keyboard.type("Yes, but");
+  await expect(reply).toHaveValue("Yes, but");
+  expect(Math.abs((await docScrollTop(page)) - before)).toBeLessThanOrEqual(1);
+  await expectInPanel(page, reply);
+
+  // Scrolling on down the doc, the reply box waits at the top edge.
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, reply, 8);
 });
 
 test("doc comments: saving ends the float, and editing the draft floats it again until you cancel", async ({ page }) => {

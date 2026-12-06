@@ -44,7 +44,7 @@
 
 <script lang="ts">
   import { resolveStack } from "./gutterStack.js";
-  import { trackFloatingEntry } from "./gutterFloat.js";
+  import { floatInsets, scrollContainerOf, trackFloatingEntry } from "./gutterFloat.js";
   import AIThreadCard from "./AIThreadCard.svelte";
   import ReviewCommentCard from "./ReviewCommentCard.svelte";
   import PendingCommentCard from "./PendingCommentCard.svelte";
@@ -133,15 +133,48 @@
   // scroll so you can read the doc while you write. gutterFloat decides which
   // entry that is. It leaves its absolute spot for the normal flow, after a
   // spacer as tall as that spot, and position: sticky keeps it in view.
-  let floatingKey = $state<string | null>(null);
+  let floating = $state.raw<{ key: string; box: HTMLTextAreaElement } | null>(null);
+  const floatingKey = $derived(floating?.key ?? null);
   $effect(() => {
     const el = gutterEl;
     if (!el) return;
     // The change can come from a blur that Chrome fires while Svelte is
     // removing the focused element, as when Cancel closes an edit. Svelte
     // drops a state write made during its own update, so write afterwards.
-    const tracker = trackFloatingEntry(el, (key) => queueMicrotask(() => (floatingKey = key)));
+    const tracker = trackFloatingEntry(el, (key, box) =>
+      queueMicrotask(() => (floating = key !== null && box !== null ? { key, box } : null)),
+    );
     return () => tracker.destroy();
+  });
+
+  // Where the floating entry sticks (see floatInsets), kept current as the
+  // entry, its text box and the doc panel change size.
+  $effect(() => {
+    const f = floating;
+    const wrapper = f?.box.closest<HTMLElement>(".comment-gutter__entry");
+    const panel = wrapper ? scrollContainerOf(wrapper) : null;
+    if (!f || !wrapper || !panel) return;
+    const place = () => {
+      const w = wrapper.getBoundingClientRect();
+      const b = f.box.getBoundingClientRect();
+      const insets = floatInsets({
+        entryHeight: w.height,
+        boxTop: b.top - w.top,
+        boxBottom: b.bottom - w.top,
+        panelHeight: panel.clientHeight,
+      });
+      wrapper.style.setProperty("--float-top", `${insets.top}px`);
+      wrapper.style.setProperty("--float-bottom", `${insets.bottom}px`);
+    };
+    place();
+    // jsdom has no ResizeObserver.
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    for (const el of [wrapper, f.box, panel]) sizes?.observe(el);
+    return () => {
+      sizes?.disconnect();
+      wrapper.style.removeProperty("--float-top");
+      wrapper.style.removeProperty("--float-bottom");
+    };
   });
 
   // The floating entry's spot, which the spacer holds, or null when none floats.
@@ -227,14 +260,14 @@
     display: flow-root;
   }
 
-  /* The entry you're writing in: held 8px inside the doc panel's top and
-     bottom edges while its spot is out of view, and drawn over the cards it
-     passes. drop-shadow follows the cards rather than the wrapper, which
-     includes their side margins. */
+  /* The entry you're writing in: held inside the doc panel's top and bottom
+     edges while its spot is out of view (the insets come from floatInsets),
+     and drawn over the cards it passes. drop-shadow follows the cards rather
+     than the wrapper, which includes their side margins. */
   .comment-gutter__entry--floating {
     position: sticky;
-    top: 8px;
-    bottom: 8px;
+    top: var(--float-top, 8px);
+    bottom: var(--float-bottom, 8px);
     left: auto;
     right: auto;
     z-index: 4;

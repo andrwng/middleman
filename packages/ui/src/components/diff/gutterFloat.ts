@@ -7,30 +7,34 @@
 
 const ENTRY = ".comment-gutter__entry[data-gutter-key]";
 
+// How far inside the doc panel's edges a floating entry is held, in px.
+export const FLOAT_GAP = 8;
+
 export interface FloatTracker {
   destroy(): void;
 }
 
-// Reports through onchange the key of the entry that floats, or null once
-// none does. An entry starts floating when the cursor moves into one of its
-// text boxes, replacing any other. It keeps floating while the cursor is
-// anywhere in it or the box holds text. A new comment or Ask Claude question
-// (any entry not of kind "cards") floats for as long as it's open. It stops
-// when the box goes away, as when you save, cancel or close an edit.
+// Reports through onchange the key of the entry that floats and the text box
+// you're writing in, or nulls once none floats. An entry starts floating when
+// the cursor moves into one of its text boxes, replacing any other. It keeps
+// floating while the cursor is anywhere in it or the box holds text. A new
+// comment or Ask Claude question (any entry not of kind "cards") floats for as
+// long as it's open. It stops when the box goes away, as when you save,
+// cancel or close an edit.
 export function trackFloatingEntry(
   gutter: HTMLElement,
-  onchange: (key: string | null) => void,
+  onchange: (key: string | null, box: HTMLTextAreaElement | null) => void,
 ): FloatTracker {
   let entry: HTMLElement | null = null;
   let box: HTMLTextAreaElement | null = null;
   const listening = new AbortController();
 
   function float(nextEntry: HTMLElement | null, nextBox: HTMLTextAreaElement | null): void {
-    const before = entry?.dataset.gutterKey ?? null;
+    const before = { key: entry?.dataset.gutterKey ?? null, box };
     entry = nextEntry;
     box = nextBox;
-    const after = entry?.dataset.gutterKey ?? null;
-    if (after !== before) onchange(after);
+    const key = entry?.dataset.gutterKey ?? null;
+    if (key !== before.key || box !== before.box) onchange(key, box);
   }
 
   // Floats the entry holding `target` if it's a text box in this gutter.
@@ -78,4 +82,29 @@ export function trackFloatingEntry(
       watch.disconnect();
     },
   };
+}
+
+// The insets, in px from the doc panel's top and bottom edges, at which a
+// floating entry sticks. An entry that fits sticks FLOAT_GAP inside both
+// edges. Sticking a taller entry's top there would push a text box near its
+// bottom out of view, and typing would then scroll the doc to follow the
+// caret. So a taller entry gets the insets that hold its text box FLOAT_GAP
+// inside, and the rest of the entry runs past the edges. A box that is itself
+// taller than the panel shows its top: CSS gives the top inset precedence.
+export function floatInsets(m: {
+  entryHeight: number;
+  boxTop: number;
+  boxBottom: number;
+  panelHeight: number;
+}): { top: number; bottom: number } {
+  if (m.entryHeight <= m.panelHeight - 2 * FLOAT_GAP) return { top: FLOAT_GAP, bottom: FLOAT_GAP };
+  return { top: FLOAT_GAP - m.boxTop, bottom: FLOAT_GAP - (m.entryHeight - m.boxBottom) };
+}
+
+// The nearest ancestor that scrolls, which is what a sticky box sticks to.
+export function scrollContainerOf(el: Element): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (/^(auto|scroll|hidden|overlay)$/.test(getComputedStyle(node).overflowY)) return node;
+  }
+  return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
 }

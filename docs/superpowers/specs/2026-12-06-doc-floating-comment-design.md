@@ -78,6 +78,11 @@ screen wherever you scroll.
     somewhere else.
 - A card floats together with the other cards on its block, since the
   gutter places them as one unit.
-- If a floating card is taller than the panel, its top stays in view.
+- If a floating card is taller than the panel, the text box you're writing
+  in stays in view, and the rest of the card runs past the edges. The first
+  version kept such a card's top in view instead. That pushed a reply box at
+  the bottom of a long thread out of view, and each keystroke then scrolled
+  the doc to follow the caret. If the box itself is taller than the panel,
+  its top stays in view.
 - A floating card gets a shadow, so it reads as lying over the other
   cards.
