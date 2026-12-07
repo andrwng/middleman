@@ -1,6 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { getCreatedReviewThreads, getReviewThreadsRequests, mockApi } from "./support/mockApi";
+import { getCreatedReviewThreads, getReviewThreadsRequests, mockApi, seedReviewThread } from "./support/mockApi";
 
 // Local worktree fixture constants — must match mockApi.ts.
 const LOCAL_OWNER = "local";
@@ -299,6 +299,29 @@ test("comment gutter: hovering a card highlights its source block", async ({ pag
 
   // The per-card "scroll to source" button is present.
   await expect(card.locator(".comment-gutter__jump")).toHaveCount(1);
+});
+
+test("comment gutter: deleting a hovered card's draft clears its block's highlight", async ({ page }) => {
+  // Clear any leftover draft state from prior runs.
+  await page.addInitScript(() => {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith("diff-draft")) localStorage.removeItem(k);
+    }
+  });
+
+  await page.goto(docRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Hello");
+  await seedHeadingDraft(page, "delete me");
+
+  const headingBlock = page.locator(".rmd-body > h1.rmd-block").first();
+  const card = page.locator('[data-gutter-key^="block:"]');
+  await card.hover();
+  await expect(headingBlock).toHaveClass(/rmd-block--linked/);
+
+  // Delete removes the card from under the pointer, so no mouseleave follows.
+  await card.getByRole("button", { name: "Delete pending comment" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(headingBlock).not.toHaveClass(/rmd-block--linked/);
 });
 
 test("doc view: a mermaid code block renders as an embedded SVG diagram", async ({ page }) => {
@@ -655,4 +678,466 @@ test("doc view: a fully committed doc has no uncommitted highlight", async ({ pa
   await expect(page.locator(".rmd-body")).toContainText("Hello");
 
   await expect(page.locator(".rmd-uncommitted")).toHaveCount(0);
+});
+
+const outlineRoute = `/pulls/${LOCAL_OWNER}/${LOCAL_REPO}/${LOCAL_ID}/doc?path=outline.md`;
+const plainRoute = `/pulls/${LOCAL_OWNER}/${LOCAL_REPO}/${LOCAL_ID}/doc?path=plain.md`;
+
+async function gotoOutline(page: Page): Promise<void> {
+  await page.goto(outlineRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Manual");
+}
+
+function contentsButton(page: Page) {
+  return page.getByRole("button", { name: "Contents", exact: true });
+}
+
+test("doc contents: lists headings three levels deep and jumps to a section", async ({ page }) => {
+  await gotoOutline(page);
+  await contentsButton(page).click();
+  const toc = page.getByRole("navigation", { name: "Contents" });
+  await expect(toc.getByRole("link", { name: "Manual", exact: true })).toBeVisible();
+  // The entry is the heading text alone: no L<n> badge, no hover buttons.
+  await expect(toc.getByRole("link", { name: "Install", exact: true })).toHaveText("Install");
+  await expect(toc.getByRole("link", { name: "From source", exact: true })).toBeVisible();
+  await expect(toc.getByText("Build flags")).toHaveCount(0);
+
+  const chapter = page.locator("#chapter-20");
+  await expect(chapter).not.toBeInViewport();
+  await toc.getByRole("link", { name: "Chapter 20", exact: true }).click();
+  await expect(toc).toHaveCount(0);
+  await expect(chapter).toBeInViewport();
+  // Like a link to a section, the jump puts the section in the URL.
+  await expect(page).toHaveURL(/\/doc\?path=outline\.md#chapter-20$/);
+});
+
+test("doc contents: reaches a heading that has no id", async ({ page }) => {
+  await gotoOutline(page);
+  const heading = page.locator(".rmd-body > h2", { hasText: "Appendix" });
+  expect(await heading.getAttribute("id")).toBeNull();
+  await expect(heading).not.toBeInViewport();
+  await contentsButton(page).click();
+  await page.getByRole("navigation", { name: "Contents" }).getByRole("button", { name: "Appendix", exact: true }).click();
+  await expect(heading).toBeInViewport();
+});
+
+test("doc contents: opening marks the section you're in without moving the doc", async ({ page }) => {
+  await gotoOutline(page);
+  const scroller = page.locator(".doc-body");
+  // Put Chapter 18 at the top of the doc's scroll area, scrolling only that area.
+  await scroller.evaluate((el) => {
+    const heading = el.querySelector("#chapter-18")!;
+    el.scrollTop += heading.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  });
+  const before = await scroller.evaluate((el) => el.scrollTop);
+  expect(before).toBeGreaterThan(0);
+
+  await contentsButton(page).click();
+  const current = page.getByRole("navigation", { name: "Contents" }).locator('[aria-current="location"]');
+  await expect(current).toHaveText("Chapter 18");
+  // The list holds more entries than fit, so this proves it was scrolled to.
+  await expect(current).toBeInViewport();
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(before);
+});
+
+test("doc contents: Escape closes the list and stays on the doc", async ({ page }) => {
+  await gotoOutline(page);
+  await contentsButton(page).click();
+  const toc = page.getByRole("navigation", { name: "Contents" });
+  await expect(toc).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(toc).toHaveCount(0);
+  await expect(page).toHaveURL(/\/doc\?path=outline\.md$/);
+  await expect(contentsButton(page)).toBeFocused();
+});
+
+test("doc contents: the button is disabled for a doc with no headings", async ({ page }) => {
+  await page.goto(plainRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Just a paragraph");
+  await expect(contentsButton(page)).toBeDisabled();
+});
+
+test("doc view: an anchor link reaches a section named like a page property", async ({ page }) => {
+  await page.goto(linksRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Top");
+  const title = page.locator(".rmd-body #title");
+  await expect(title).toHaveCount(1);
+  await expect(title).not.toBeInViewport();
+  await page.getByRole("link", { name: "jump to title" }).click();
+  await expect(title).toBeInViewport();
+});
+
+test("doc contents: after jumping to the last chapter, reopening marks it", async ({ page }) => {
+  await gotoOutline(page);
+  const toc = page.getByRole("navigation", { name: "Contents" });
+  await contentsButton(page).click();
+  await toc.getByRole("link", { name: "Chapter 24", exact: true }).click();
+  // The doc ends too soon for this heading to reach the top of the view.
+  await expect(page.locator("#chapter-24")).toBeInViewport();
+  await contentsButton(page).click();
+  await expect(toc.locator('[aria-current="location"]')).toHaveText("Chapter 24");
+});
+
+test("doc contents: at the top of the doc the title is marked, in the same color as any current entry", async ({ page }) => {
+  await gotoOutline(page);
+  const toc = page.getByRole("navigation", { name: "Contents" });
+  const current = toc.locator('[aria-current="location"]');
+  await contentsButton(page).click();
+  await expect(current).toHaveText("Manual");
+  const titleColor = await current.evaluate((el) => getComputedStyle(el).color);
+  await page.keyboard.press("Escape");
+
+  await page.locator(".doc-body").evaluate((el) => {
+    const heading = el.querySelector("#chapter-18")!;
+    el.scrollTop += heading.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  });
+  await contentsButton(page).click();
+  await expect(current).toHaveText("Chapter 18");
+  expect(await current.evaluate((el) => getComputedStyle(el).color)).toBe(titleColor);
+});
+
+// Counts the requests for the doc's content (blob) and its working-tree diff,
+// so a test can tell whether a step fetched and rendered the doc again.
+function countDocFetches(page: Page): { blob: number; diff: number } {
+  const counts = { blob: 0, diff: 0 };
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith("/blob")) counts.blob += 1;
+    else if (pathname.endsWith("/diff")) counts.diff += 1;
+  });
+  return counts;
+}
+
+const docPanel = (page: Page) => page.locator(".doc-body");
+const docScrollTop = (page: Page) => docPanel(page).evaluate((el) => el.scrollTop);
+
+// How far the doc panel's scroll position is from `top`, for polling.
+const distanceFrom = (page: Page, top: number) => async () =>
+  Math.abs((await docScrollTop(page)) - top);
+
+// Wait for a smooth scroll to finish: two reads of the position 100ms apart agree.
+async function waitForScrollToSettle(page: Page): Promise<void> {
+  let last = -1;
+  await expect
+    .poll(
+      async () => {
+        const now = await docScrollTop(page);
+        const settled = now === last;
+        last = now;
+        return settled;
+      },
+      { intervals: [100] },
+    )
+    .toBe(true);
+}
+
+test("doc contents: Back returns to where you were before a jump, and Forward to the section, without reloading the doc", async ({ page }) => {
+  const fetches = countDocFetches(page);
+  await gotoOutline(page);
+  const start = await docPanel(page).evaluate((el) => {
+    el.scrollTop = 1500;
+    return el.scrollTop;
+  });
+  expect(start).toBeGreaterThan(0);
+
+  await contentsButton(page).click();
+  await page.getByRole("navigation", { name: "Contents" }).getByRole("link", { name: "Chapter 20", exact: true }).click();
+  await expect(page).toHaveURL(/outline\.md#chapter-20$/);
+  const chapter = page.locator("#chapter-20");
+  await expect(chapter).toBeInViewport();
+  await waitForScrollToSettle(page);
+  const diffs = fetches.diff;
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/doc\?path=outline\.md$/);
+  await expect.poll(distanceFrom(page, start)).toBeLessThanOrEqual(1);
+  await expect(chapter).not.toBeInViewport();
+
+  await page.goForward();
+  await expect(page).toHaveURL(/outline\.md#chapter-20$/);
+  await expect(chapter).toBeInViewport();
+
+  expect(fetches.blob).toBe(1);
+  expect(fetches.diff).toBe(diffs);
+});
+
+test("doc view: a same-doc link goes into the URL, and Back returns to where you were", async ({ page }) => {
+  const fetches = countDocFetches(page);
+  await page.goto(linksRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Top");
+  // Scroll the link to the top of the panel, so the click below doesn't
+  // need to scroll it into view first.
+  const link = page.getByRole("link", { name: "jump to details" });
+  await link.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const start = await docScrollTop(page);
+  expect(start).toBeGreaterThan(0);
+
+  await link.click();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md#details$/);
+  const details = page.locator("#details");
+  await expect(details).toBeInViewport();
+  await waitForScrollToSettle(page);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md$/);
+  await expect.poll(distanceFrom(page, start)).toBeLessThanOrEqual(1);
+  await expect(details).not.toBeInViewport();
+  expect(fetches.blob).toBe(1);
+});
+
+test("doc view: a link to a section of this doc by file name jumps in place", async ({ page }) => {
+  const fetches = countDocFetches(page);
+  await page.goto(linksRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Top");
+  const title = page.locator(".rmd-body #title");
+  await expect(title).not.toBeInViewport();
+  await page.getByRole("link", { name: "title by filename" }).click();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md#title$/);
+  await expect(title).toBeInViewport();
+  expect(fetches.blob).toBe(1);
+});
+
+test("doc view: Back from another doc, then Back again within it, restores where you were", async ({ page }) => {
+  await page.goto(linksRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Top");
+  const link = page.getByRole("link", { name: "jump to details" });
+  await link.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const start = await docScrollTop(page);
+  expect(start).toBeGreaterThan(0);
+  await link.click();
+  await expect(page).toHaveURL(/links\.md#details$/);
+  await waitForScrollToSettle(page);
+
+  await page.getByRole("link", { name: "see the readme" }).click();
+  await expect(page).toHaveURL(/\/doc\?path=README\.md$/);
+  await expect(page.locator(".rmd-body")).toContainText("Hello");
+
+  // Back to the other doc: it opens again, at the section in its URL.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md#details$/);
+  await expect(page.locator("#details")).toBeInViewport();
+
+  // Back again, within that doc: to the spot before the jump.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/doc\?path=links\.md$/);
+  await expect.poll(distanceFrom(page, start)).toBeLessThanOrEqual(1);
+});
+
+// The comment you're writing floats: it stays inside the doc panel as you
+// scroll, until you save, cancel or send.
+
+const longBlockRoute = `/pulls/${LOCAL_OWNER}/${LOCAL_REPO}/${LOCAL_ID}/doc?path=long-block.md`;
+const listBlock = (page: Page) => page.locator(".rmd-body > ul.rmd-block");
+
+async function gotoLongBlock(page: Page): Promise<void> {
+  await page.goto(longBlockRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Item 120");
+}
+
+// Open a new comment on the block, type into it, and wait for the panel to
+// settle after the comment box scrolls into view.
+async function startComment(page: Page, block: Locator, text: string): Promise<Locator> {
+  await block.hover();
+  await block.locator(".rmd-add-comment-btn").click();
+  const composer = page.locator('[data-gutter-key^="composer:"]');
+  await composer.locator("textarea").fill(text);
+  await waitForScrollToSettle(page);
+  return composer;
+}
+
+async function scrollPanel(page: Page, top: number): Promise<void> {
+  await docPanel(page).evaluate((el, t) => el.scrollTo({ top: t, behavior: "instant" }), top);
+}
+
+// How far the box's top sits below the panel's top edge, and its bottom
+// above the panel's bottom edge.
+async function gaps(page: Page, box: Locator): Promise<{ top: number; bottom: number }> {
+  const panel = (await docPanel(page).boundingBox())!;
+  const card = (await box.boundingBox())!;
+  return { top: card.y - panel.y, bottom: panel.y + panel.height - (card.y + card.height) };
+}
+
+async function expectTopGap(page: Page, box: Locator, gap: number): Promise<void> {
+  await expect.poll(async () => Math.abs((await gaps(page, box)).top - gap)).toBeLessThanOrEqual(1);
+}
+
+async function expectBottomGap(page: Page, box: Locator, gap: number): Promise<void> {
+  await expect.poll(async () => Math.abs((await gaps(page, box)).bottom - gap)).toBeLessThanOrEqual(1);
+}
+
+// The box is wholly above the panel: scrolled out of view at its own spot.
+async function expectAbovePanel(page: Page, box: Locator): Promise<void> {
+  await expect
+    .poll(async () => {
+      const panel = (await docPanel(page).boundingBox())!;
+      const card = (await box.boundingBox())!;
+      return card.y + card.height <= panel.y;
+    })
+    .toBe(true);
+}
+
+// The box's offset from the top of the block it comments on.
+async function offsetFrom(block: Locator, box: Locator): Promise<number> {
+  return (await box.boundingBox())!.y - (await block.boundingBox())!.y;
+}
+
+test("doc comments: the comment you're writing stays in view as you scroll down its block, and after you click into the doc", async ({ page }) => {
+  await gotoLongBlock(page);
+  const list = listBlock(page);
+  const composer = await startComment(page, list, "Is this list complete?");
+  const offset = await offsetFrom(list, composer);
+
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, composer, 8);
+
+  await page.getByText("Item 70", { exact: true }).click();
+  await expect(composer.locator("textarea")).not.toBeFocused();
+  await expectTopGap(page, composer, 8);
+
+  // Back at the block, the comment sits at its spot again.
+  await scrollPanel(page, 0);
+  await expect.poll(async () => Math.abs((await offsetFrom(list, composer)) - offset)).toBeLessThanOrEqual(1);
+});
+
+test("doc comments: a comment whose block is below the view waits at the bottom edge", async ({ page }) => {
+  await gotoLongBlock(page);
+  const last = page.locator(".rmd-body > p.rmd-block", { hasText: "The last paragraph." });
+  const composer = await startComment(page, last, "A closing note");
+
+  await scrollPanel(page, 0);
+  await expectBottomGap(page, composer, 8);
+});
+
+test("doc comments: the comment stays in view through a Contents jump", async ({ page }) => {
+  await gotoLongBlock(page);
+  const composer = await startComment(page, listBlock(page), "Compare with the end");
+
+  await contentsButton(page).click();
+  await page.getByRole("navigation", { name: "Contents" }).getByRole("link", { name: "Later", exact: true }).click();
+  await waitForScrollToSettle(page);
+  await expectTopGap(page, composer, 8);
+});
+
+test("doc comments: a comment box taller than the panel keeps its top in view", async ({ page }) => {
+  await gotoLongBlock(page);
+  const composer = await startComment(page, listBlock(page), "A long comment");
+  const box = composer.locator("textarea");
+  await box.evaluate((el) => {
+    el.style.height = `${el.closest(".doc-body")!.clientHeight + 400}px`;
+  });
+
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, box, 8);
+});
+
+// The box is wholly inside the panel.
+async function expectInPanel(page: Page, box: Locator): Promise<void> {
+  await expect
+    .poll(async () => {
+      const g = await gaps(page, box);
+      return g.top >= -1 && g.bottom >= -1;
+    })
+    .toBe(true);
+}
+
+test("doc comments: replying to a thread taller than the panel keeps the reply box in view as you type", async ({ page }) => {
+  const now = "2026-06-01T00:00:00Z";
+  seedReviewThread({
+    path: "long-block.md",
+    line: 3,
+    comments: [
+      { id: 900, author: "user", body: "Is this intro enough?", created_at: now, sent_to_agent: true },
+      {
+        id: 901,
+        author: "agent",
+        body: "A long answer that wraps across many lines in the gutter. ".repeat(28),
+        created_at: now,
+        sent_to_agent: false,
+      },
+    ],
+  });
+  await gotoLongBlock(page);
+  const thread = page.locator('[data-gutter-key^="block:"]');
+  const reply = thread.locator(".review-thread__reply .review-thread__reply-input");
+  expect((await thread.boundingBox())!.height).toBeGreaterThan((await docPanel(page).boundingBox())!.height);
+
+  await reply.scrollIntoViewIfNeeded();
+  await waitForScrollToSettle(page);
+  await reply.click();
+  await expectInPanel(page, reply);
+  const before = await docScrollTop(page);
+  await page.keyboard.type("Yes, but");
+  await expect(reply).toHaveValue("Yes, but");
+  expect(Math.abs((await docScrollTop(page)) - before)).toBeLessThanOrEqual(1);
+  await expectInPanel(page, reply);
+
+  // Scrolling on down the doc, the reply box waits at the top edge.
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, reply, 8);
+});
+
+test("doc comments: saving ends the float, and editing the draft floats it again until you cancel", async ({ page }) => {
+  await gotoLongBlock(page);
+  const composer = await startComment(page, listBlock(page), "First thought");
+  await scrollPanel(page, 1500);
+  await composer.locator("button", { hasText: "Save draft" }).click();
+  await expect(composer).toHaveCount(0);
+  // The draft sits at its block's spot, out of view above.
+  const draft = page.locator('[data-gutter-key^="block:"]');
+  await expectAbovePanel(page, draft);
+
+  await scrollPanel(page, 0);
+  await draft.getByRole("button", { name: "Edit pending comment" }).click();
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, draft, 8);
+  await page.getByText("Item 70", { exact: true }).click();
+  await expectTopGap(page, draft, 8);
+
+  await draft.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expectAbovePanel(page, draft);
+});
+
+test("doc comments: clicking inside a floating thread, on its text or Edit, keeps it floating", async ({ page }) => {
+  seedReviewThread({ path: "long-block.md", line: 10 });
+  await gotoLongBlock(page);
+  const thread = page.locator('[data-gutter-key^="block:"]');
+  await thread.locator(".review-thread__reply .review-thread__reply-input").click();
+  await scrollPanel(page, 1500);
+  await expectTopGap(page, thread, 8);
+
+  // Text takes no focus, so the click leaves the cursor on nothing.
+  await thread.getByText("seeded thread 1").click();
+  await expectTopGap(page, thread, 8);
+
+  // Edit goes away as the edit box replaces it.
+  await thread.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(thread.locator(".review-thread__edit textarea")).toBeVisible();
+  await expectTopGap(page, thread, 8);
+});
+
+test("doc comments: a block's buttons beside a floating comment still take clicks", async ({ page }) => {
+  await gotoOutline(page);
+  const intro = page.locator(".rmd-body > p.rmd-block", { hasText: "Intro." });
+  const composer = await startComment(page, intro, "About the intro");
+  const before = await composer.getAttribute("data-gutter-key");
+  await scrollPanel(page, 1200);
+  await expectTopGap(page, composer, 8);
+
+  // The blocks' buttons reach into the gutter, so one beside the floating
+  // comment sits under its wrapper.
+  const beside = await page.evaluate(() => {
+    const card = document.querySelector('[data-gutter-key^="composer:"]')!.getBoundingClientRect();
+    return Array.from(document.querySelectorAll(".rmd-body > .rmd-block")).findIndex((block) => {
+      const add = block.querySelector(".rmd-add-comment-btn")?.getBoundingClientRect();
+      return !!add && add.top > card.top && add.bottom < card.bottom && add.left + add.width / 2 > card.left;
+    });
+  });
+  expect(beside).toBeGreaterThanOrEqual(0);
+  const block = page.locator(".rmd-body > .rmd-block").nth(beside);
+  await block.hover();
+  // A plain mouse click where the button is: Playwright's own click would
+  // scroll the button out from under the comment first.
+  const add = (await block.locator(".rmd-add-comment-btn").boundingBox())!;
+  await page.mouse.click(add.x + add.width / 2, add.y + add.height / 2);
+  await expect(page.locator('[data-gutter-key^="composer:"]')).not.toHaveAttribute("data-gutter-key", before!);
 });

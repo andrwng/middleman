@@ -1,6 +1,30 @@
+<script module lang="ts">
+  import DOMPurify from "dompurify";
+
+  // This view's own DOMPurify instance, so its hook reaches no other
+  // sanitize call in the app. Docs mode and the diff view's rendered
+  // markdown both render through it.
+  //
+  // DOMPurify's DOM-clobbering check drops an id that names a property of
+  // `document` or of a `<form>`: title, name, links, target, style, and
+  // more. That took the anchor off headings such as "## Links", so in-doc
+  // links to them did nothing. A heading's id can't clobber either object.
+  // A document exposes only embed, form, iframe, img and object elements by
+  // name or id, and a form only its form controls and images. So headings
+  // keep their ids, and every other element keeps the check. Any id stays
+  // reachable through window's named access, as DOMPurify already allows
+  // for every id it keeps.
+  //
+  // forceKeepAttr skips every later check on that attribute, FORBID_ATTR
+  // included, so the hook must keep the id and nothing else.
+  const docPurify = DOMPurify();
+  docPurify.addHook("uponSanitizeAttribute", (node, data) => {
+    if (data.attrName === "id" && /^H[1-6]$/.test(node.nodeName)) data.forceKeepAttr = true;
+  });
+</script>
+
 <script lang="ts">
   import { Marked, type Token, type Tokens } from "marked";
-  import DOMPurify from "dompurify";
   import {
     wrapInlineTokens,
     wrapCodeBlock,
@@ -8,7 +32,7 @@
     type AnchorSide,
     type AnchorRange,
   } from "./renderedMarkdownAnchors";
-  import { mount, unmount } from "svelte";
+  import { mount, unmount, untrack } from "svelte";
   import DiffComposer from "./DiffComposer.svelte";
   import AIAskComposer from "./AIAskComposer.svelte";
   import ReviewCommentCard from "./ReviewCommentCard.svelte";
@@ -68,6 +92,13 @@
     // yet committed. When set, each rendered per-line anchor span whose line
     // is a member gets a highlight class (see the dedicated $effect below).
     uncommittedLines?: Set<number>;
+    // Called with the doc body once its HTML is in the DOM, and again only if
+    // the doc renders again. Comment and card updates don't count.
+    onrendered?: (body: HTMLElement) => void;
+    // Docs mode: called with a section's id just before a link to a section
+    // of this doc scrolls there, so the host can record the jump in history.
+    // Unset in the diff view, where such a link only scrolls.
+    onsectionjump?: (id: string) => void;
   }
 
   const {
@@ -81,6 +112,8 @@
     docHref,
     openDoc,
     uncommittedLines,
+    onrendered,
+    onsectionjump,
   }: Props = $props();
 
   const {
@@ -164,27 +197,52 @@
     const a = (e.target as HTMLElement).closest("a");
     if (!a || !bodyEl) return;
     // Cross-document link → open the target doc in docs mode (client-side).
+    // A link to a section of this same doc jumps there instead, as `#id`
+    // does, rather than opening the doc again.
     const docPath = a.dataset.docPath;
     if (docPath && openDoc) {
       e.preventDefault();
-      openDoc(docPath, a.dataset.docFragment);
+      const fragment = a.dataset.docFragment;
+      const id = docPath === path && fragment ? decodeFragment(fragment) : null;
+      const section = id === null ? null : sectionById(id);
+      if (id !== null && section) {
+        jumpTo(section, id);
+      } else {
+        openDoc(docPath, fragment);
+      }
       return;
     }
     // Same-document anchor → scroll to the section.
     const href = a.getAttribute("href");
     if (!href || href.length < 2 || !href.startsWith("#")) return;
-    let id: string;
+    const id = decodeFragment(href.slice(1));
+    const target = id === null ? null : sectionById(id);
+    if (id === null || !target) return;
+    e.preventDefault();
+    jumpTo(target, id);
+  }
+
+  // Scroll to a section of this doc. In docs mode the host first records the
+  // jump in history.
+  function jumpTo(target: Element, id: string): void {
+    onsectionjump?.(id);
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // A URL fragment as an element id, or null when its escapes are malformed.
+  function decodeFragment(fragment: string): string | null {
     try {
-      id = decodeURIComponent(href.slice(1));
+      return decodeURIComponent(fragment);
     } catch {
-      return;
+      return null;
     }
+  }
+
+  // The element in the doc body with this id, or null.
+  function sectionById(id: string): Element | null {
     // Attribute selector (with the two chars that break a quoted value escaped)
     // rather than CSS.escape, which isn't available in every environment.
-    const target = bodyEl.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`);
-    if (!target) return;
-    e.preventDefault();
-    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    return bodyEl?.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`) ?? null;
   }
 
   $effect(() => {
@@ -226,15 +284,8 @@
       if (cancelled || !bodyEl) return;
       const hash = window.location.hash;
       if (hash.length < 2) return;
-      let id: string;
-      try {
-        id = decodeURIComponent(hash.slice(1));
-      } catch {
-        return;
-      }
-      bodyEl
-        .querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`)
-        ?.scrollIntoView({ block: "start" });
+      const id = decodeFragment(hash.slice(1));
+      if (id !== null) sectionById(id)?.scrollIntoView({ block: "start" });
     };
     // Defer past layout so a just-rendered (possibly tall) doc scrolls to the
     // correct offset — two frames = after the next layout+paint.
@@ -246,6 +297,18 @@
     return () => {
       cancelled = true;
     };
+  });
+
+  // Tell the host the doc body has rendered. Effects run after the DOM
+  // updates, so the body already holds the new HTML. Depends on the doc and
+  // the body element only, so cards and comments don't re-fire it. The call
+  // is untracked: whatever the host reads in its handler must not become a
+  // dependency here, or a handler that writes state it reads would loop.
+  $effect(() => {
+    void doc;
+    const body = bodyEl;
+    if (!body || !onrendered) return;
+    untrack(() => onrendered(body));
   });
 
   // Mermaid diagrams: ```mermaid code blocks are emitted as .rmd-mermaid
@@ -747,7 +810,7 @@
     // injector emits <span class="rmd-line">, which sails through.
     // data-anchor-* are required for computeRangeFromSelection to work
     // after the HTML is mounted.
-    return DOMPurify.sanitize(html, {
+    return docPurify.sanitize(html, {
       ADD_ATTR: ["target", "rel", "title", "data-anchor-line", "data-anchor-side"],
     });
   }
@@ -875,21 +938,27 @@
             cards: cards as unknown as GutterCardSpec[],
           });
         } else {
+          // The hover highlight goes with the key: the highlight effect only
+          // visits blocks that have one, and a card removed from under the
+          // pointer, as by its Delete button, fires no mouseleave.
           el.classList.remove(
             "rmd-block--commented",
             "rmd-block--commented-comment",
             "rmd-block--commented-ask",
+            "rmd-block--linked",
           );
           delete el.dataset.blockKey;
           el.onmouseenter = null;
           el.onmouseleave = null;
         }
       } else {
-        // Inline mode: inject .rmd-thread-wrap after the block.
+        // Inline mode: inject .rmd-thread-wrap after the block. The gutter
+        // goes too, with no mouseleave, so drop the hover highlight as above.
         el.classList.remove(
           "rmd-block--commented",
           "rmd-block--commented-comment",
           "rmd-block--commented-ask",
+          "rmd-block--linked",
         );
         delete el.dataset.blockKey;
         el.onmouseenter = null;

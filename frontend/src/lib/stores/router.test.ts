@@ -102,6 +102,47 @@ describe("router /pulls/.../doc route", () => {
   });
 });
 
+describe("router history steps", () => {
+  beforeEach(() => {
+    navigate("/pulls");
+  });
+
+  it("stays on the page when Back or Forward only changes the #fragment", () => {
+    navigate("/pulls/local/redpanda/8/doc?path=a.md");
+    const before = getRoute();
+    history.pushState(null, "", window.location.pathname + window.location.search + "#setup");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(getRoute()).toBe(before);
+  });
+
+  it("routes again when Back or Forward changes the page", () => {
+    navigate("/pulls/local/redpanda/8/doc?path=a.md");
+    history.pushState(null, "", "/pulls/local/redpanda/8/doc?path=b.md");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(getRoute()).toMatchObject({ docPath: "b.md" });
+  });
+
+  it("still routes every step on other pages, whose query the app rewrites without the router", async () => {
+    // The Activity drawer keeps its selection in the query string and writes
+    // it with history.replaceState directly.
+    navigate("/");
+    history.replaceState(null, "", "/?selected=pr:o/r/1");
+    // A #link in the drawer: the browser adds an entry and fires popstate.
+    history.pushState(null, "", "/?selected=pr:o/r/1#notes");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    // Closing the drawer rewrites that entry's URL.
+    history.replaceState(null, "", "/");
+    const before = getRoute();
+    await new Promise<void>((resolve) => {
+      window.addEventListener("popstate", () => resolve(), { once: true });
+      history.back();
+    });
+    // Back to the drawer's entry: the app must see a route change to reopen it.
+    expect(window.location.search).toBe("?selected=pr:o/r/1");
+    expect(getRoute()).not.toBe(before);
+  });
+});
+
 describe("router basic routes", () => {
   it("parses /pulls as list view", () => {
     navigate("/pulls");

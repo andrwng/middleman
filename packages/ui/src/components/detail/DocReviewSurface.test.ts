@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { tick } from "svelte";
 import DocReviewSurface from "./DocReviewSurface.svelte";
 import RenderedMarkdownView from "../diff/RenderedMarkdownView.svelte";
 import { STORES_KEY, NAVIGATE_KEY } from "../../context.js";
@@ -309,5 +310,48 @@ describe("DocReviewSurface uncommitted-lines highlight", () => {
       const set = lastRenderedMarkdownViewProps()["uncommittedLines"] as Set<number>;
       expect(set.size).toBe(0);
     });
+  });
+});
+
+describe("DocReviewSurface contents", () => {
+  function renderedBody(html: string): HTMLElement {
+    const body = document.createElement("div");
+    body.innerHTML = html;
+    return body;
+  }
+  // RenderedMarkdownView is mocked: take the onrendered the surface gave it.
+  function onrenderedProp(): (body: HTMLElement) => void {
+    const props = vi.mocked(RenderedMarkdownView).mock.calls.at(-1)![1] as Record<string, unknown>;
+    return props["onrendered"] as (body: HTMLElement) => void;
+  }
+  const contents = () => screen.getByRole("button", { name: "Contents" }) as HTMLButtonElement;
+
+  it("keeps Contents disabled until the doc renders", () => {
+    renderSurface();
+    expect(contents().disabled).toBe(true);
+  });
+
+  it("lists the rendered doc's headings once the view reports its body", async () => {
+    renderSurface();
+    onrenderedProp()(renderedBody('<h2 id="alpha">Alpha</h2>'));
+    await tick();
+    expect(contents().disabled).toBe(false);
+    await fireEvent.click(contents());
+    expect(screen.getByRole("link", { name: "Alpha" })).toBeTruthy();
+  });
+
+  it("closes Contents and lists the new headings when the doc renders again", async () => {
+    renderSurface();
+    const body = renderedBody('<h2 id="alpha">Alpha</h2>');
+    onrenderedProp()(body);
+    await tick();
+    await fireEvent.click(contents());
+    body.innerHTML = '<h2 id="beta">Beta</h2>';
+    onrenderedProp()(body);
+    await tick();
+    expect(screen.queryByRole("navigation", { name: "Contents" })).toBeNull();
+    await fireEvent.click(contents());
+    expect(screen.getByRole("link", { name: "Beta" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Alpha" })).toBeNull();
   });
 });

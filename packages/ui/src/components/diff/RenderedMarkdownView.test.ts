@@ -101,7 +101,11 @@ function makeStores(opts: { reviewThreads?: ReviewThread[] } = {}) {
   return { diff, ai, detail, reviewThreads, worktreeSession, draftChat };
 }
 
-function renderViewWithStores(stores: ReturnType<typeof makeStores>, commentLayout?: "inline" | "gutter") {
+function renderViewWithStores(
+  stores: ReturnType<typeof makeStores>,
+  commentLayout?: "inline" | "gutter",
+  extra: Record<string, unknown> = {},
+) {
   return render(RenderedMarkdownView, {
     props: {
       owner: "local",
@@ -111,6 +115,7 @@ function renderViewWithStores(stores: ReturnType<typeof makeStores>, commentLayo
       sha: "abc",
       hunks: [],
       ...(commentLayout ? { commentLayout } : {}),
+      ...extra,
     },
     context: new Map([[STORES_KEY, stores]]),
   });
@@ -877,6 +882,91 @@ describe("RenderedMarkdownView", () => {
     expect(scrollSpy).toHaveBeenCalled();
   });
 
+  it("(gutter) deleting the hovered card's draft clears its block's highlight", async () => {
+    const stores = makeStores();
+    stores.diff.setActivePR("local", "demo", 1);
+
+    const { container } = renderViewGutter(stores);
+    await settle();
+
+    stores.diff.addDraftComment({
+      path: "doc.md",
+      line: 1,
+      side: "RIGHT",
+      commitSha: "abc",
+      body: "delete me",
+    });
+    await settle();
+
+    const block = container.querySelector<HTMLElement>(".rmd-body [data-block-key]");
+    const entry = container.querySelector<HTMLElement>(".comment-gutter__entry[data-gutter-key]");
+    expect(block).toBeTruthy();
+    expect(entry).toBeTruthy();
+    await fireEvent.mouseOver(entry!);
+    await settle();
+    expect(block!.classList.contains("rmd-block--linked")).toBe(true);
+
+    // The card is removed from under the pointer, so no mouseleave follows.
+    const del = entry!.querySelector<HTMLButtonElement>('button[aria-label="Delete pending comment"]');
+    expect(del).toBeTruthy();
+    await fireEvent.click(del!);
+    await settle();
+
+    expect(container.querySelector(".comment-gutter__entry")).toBeNull();
+    expect(block!.classList.contains("rmd-block--linked")).toBe(false);
+  });
+
+  it("(gutter) a hovered card's block loses its highlight when the view narrows to inline", async () => {
+    // jsdom has no ResizeObserver; capture the view's so the test can narrow it.
+    let resize: ((entries: { contentRect: { width: number } }[]) => void) | null = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: (entries: { contentRect: { width: number } }[]) => void) {
+          resize = cb;
+        }
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    try {
+      const stores = makeStores();
+      stores.diff.setActivePR("local", "demo", 1);
+
+      const { container } = renderViewGutter(stores);
+      await settle();
+
+      stores.diff.addDraftComment({
+        path: "doc.md",
+        line: 1,
+        side: "RIGHT",
+        commitSha: "abc",
+        body: "narrow me",
+      });
+      await settle();
+
+      const block = container.querySelector<HTMLElement>(".rmd-body [data-block-key]");
+      const entry = container.querySelector<HTMLElement>(".comment-gutter__entry[data-gutter-key]");
+      expect(block).toBeTruthy();
+      expect(entry).toBeTruthy();
+      await fireEvent.mouseOver(entry!);
+      await settle();
+      expect(block!.classList.contains("rmd-block--linked")).toBe(true);
+
+      // Too narrow for a gutter: the gutter goes, and the card moves inline.
+      expect(resize).toBeTruthy();
+      resize!([{ contentRect: { width: 500 } }]);
+      await settle();
+
+      expect(container.querySelector(".comment-gutter")).toBeNull();
+      expect(container.querySelector(".rmd-thread-wrap")).toBeTruthy();
+      expect(block!.classList.contains("rmd-block--linked")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("(mermaid) renders a mermaid code block as an embedded SVG, not a raw code block", async () => {
     const stores = makeStores();
     stores.diff.setActivePR("local", "demo", 1);
@@ -1215,5 +1305,156 @@ describe("RenderedMarkdownView", () => {
     // Sanity: the anchors did render.
     expect(container.querySelectorAll(".rmd-anchor").length).toBeGreaterThan(0);
     expect(container.querySelector(".rmd-uncommitted")).toBeNull();
+  });
+});
+
+describe("RenderedMarkdownView onrendered", () => {
+  it("hands the host the doc body only once the doc has loaded", async () => {
+    let resolve!: (res: Response) => void;
+    globalThis.fetch = vi.fn(() => new Promise<Response>((r) => (resolve = r)));
+    const onrendered = vi.fn();
+    renderViewWithStores(makeStores(), undefined, { onrendered });
+    await settle();
+    expect(onrendered).not.toHaveBeenCalled();
+
+    resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: "# Guide\n\n## Install\n", truncated: false }),
+    } as unknown as Response);
+    await settle();
+    expect(onrendered).toHaveBeenCalledTimes(1);
+    const body = onrendered.mock.calls[0]![0] as HTMLElement;
+    expect(body.classList.contains("rmd-body")).toBe(true);
+    expect(body.querySelector("h2")?.id).toBe("install");
+  });
+
+  it("does not count a new draft comment as a render", async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: "# Guide\n\nSome text.\n", truncated: false }),
+    }) as unknown as Response);
+    const stores = makeStores();
+    stores.diff.setActivePR("local", "demo", 1);
+    const onrendered = vi.fn();
+    const { container } = renderViewWithStores(stores, undefined, { onrendered });
+    await settle();
+    stores.diff.addDraftComment({ path: "doc.md", line: 3, side: "RIGHT", commitSha: "abc", body: "a draft" });
+    await settle();
+    // The draft really landed (its inline card mounted), so the view did update.
+    expect(container.querySelector(".rmd-thread-wrap")).toBeTruthy();
+    expect(onrendered).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("RenderedMarkdownView heading anchors", () => {
+  it("(links) a heading named after a page property keeps its slug id, and a #link to it scrolls", async () => {
+    const stores = makeStores();
+    stores.diff.setActivePR("local", "demo", 1);
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: "## Links\n\n## Title\n\nSee [the links](#links).\n", truncated: false }),
+    }) as unknown as Response);
+    const { container } = renderViewWithStores(stores);
+    await settle();
+    const headings = Array.from(container.querySelectorAll<HTMLHeadingElement>("h2"));
+    expect(headings.map((h) => h.id)).toEqual(["links", "title"]);
+    const scrollSpy = vi.spyOn(Element.prototype, "scrollIntoView");
+    await fireEvent.click(container.querySelector<HTMLAnchorElement>('a[href="#links"]')!);
+    expect(scrollSpy.mock.contexts.at(-1)).toBe(headings[0]);
+  });
+
+  it("(links) keeps only a heading's id, and still drops a clobbering id or name elsewhere", async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        content:
+          '<h2 id="title" onclick="alert(1)">T</h2>\n\n' +
+          '<p id="links">A paragraph.</p>\n\n<img name="cookie" src="x.png">\n',
+        truncated: false,
+      }),
+    }) as unknown as Response);
+    const { container } = renderView();
+    await settle();
+    // Keeping the id must not keep the heading's other attributes: the hook
+    // skips every check on what it keeps.
+    const heading = container.querySelector(".rmd-body h2");
+    expect(heading?.id).toBe("title");
+    expect(heading?.hasAttribute("onclick")).toBe(false);
+    expect(container.querySelector(".rmd-body p")?.hasAttribute("id")).toBe(false);
+    expect(container.querySelector(".rmd-body img")?.hasAttribute("name")).toBe(false);
+  });
+});
+
+describe("RenderedMarkdownView same-doc jumps", () => {
+  function serve(content: string): void {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content, truncated: false }),
+    }) as unknown as Response);
+  }
+
+  // A plain left click. Returns whether a handler prevented its default.
+  function click(link: Element): boolean {
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    link.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  const docHref = (p: string) => `/pulls/local/demo/1/doc?path=${encodeURIComponent(p)}`;
+
+  it("(docs mode) a same-doc link reports the jump, then scrolls", async () => {
+    serve("[go](#links)\n\n## Links\n");
+    const onsectionjump = vi.fn();
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    const { container } = renderViewWithStores(makeStores(), undefined, { onsectionjump });
+    await settle();
+    expect(click(container.querySelector('a[href="#links"]')!)).toBe(true);
+    expect(onsectionjump).toHaveBeenCalledWith("links");
+    expect(scroll.mock.contexts.at(-1)).toBe(container.querySelector("#links"));
+    expect(onsectionjump.mock.invocationCallOrder[0]).toBeLessThan(
+      scroll.mock.invocationCallOrder.at(-1)!,
+    );
+  });
+
+  it("(docs mode) a link to a section of this doc by filename jumps in place", async () => {
+    serve("[t](doc.md#title)\n\n## Title\n");
+    const onsectionjump = vi.fn();
+    const openDoc = vi.fn();
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    const { container } = renderViewWithStores(makeStores(), undefined, {
+      onsectionjump,
+      openDoc,
+      docHref,
+    });
+    await settle();
+    expect(click(container.querySelector('a[data-doc-path="doc.md"]')!)).toBe(true);
+    expect(openDoc).not.toHaveBeenCalled();
+    expect(onsectionjump).toHaveBeenCalledWith("title");
+    expect(scroll.mock.contexts.at(-1)).toBe(container.querySelector("#title"));
+  });
+
+  it("(docs mode) a link to this doc with no section, or to a missing one, still opens the doc", async () => {
+    serve("[top](doc.md) and [gone](doc.md#nope)\n\n## Title\n");
+    const onsectionjump = vi.fn();
+    const openDoc = vi.fn();
+    const { container } = renderViewWithStores(makeStores(), undefined, {
+      onsectionjump,
+      openDoc,
+      docHref,
+    });
+    await settle();
+    const [top, gone] = Array.from(container.querySelectorAll('a[data-doc-path="doc.md"]'));
+    click(top!);
+    click(gone!);
+    expect(openDoc.mock.calls).toEqual([
+      ["doc.md", undefined],
+      ["doc.md", "nope"],
+    ]);
+    expect(onsectionjump).not.toHaveBeenCalled();
   });
 });

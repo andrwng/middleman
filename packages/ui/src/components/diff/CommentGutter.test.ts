@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render } from "@testing-library/svelte";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { cleanup, render } from "@testing-library/svelte";
 import CommentGutter from "./CommentGutter.svelte";
 import type { GutterEntry } from "./CommentGutter.svelte";
 import { STORES_KEY } from "../../context.js";
@@ -238,5 +238,119 @@ describe("CommentGutter", () => {
     expect(card).toBeTruthy();
     expect(card?.querySelector(".review-thread__badge")?.textContent).toBe("Review");
     expect(card?.textContent).toContain("seeded thread comment");
+  });
+});
+
+describe("CommentGutter floating", () => {
+  // Unmount each test's gutter, so its focus listeners go with it.
+  afterEach(() => cleanup());
+
+  const THREAD = "block:1:3";
+  const COMPOSER = "composer:9:RIGHT";
+
+  // A thread you can reply to, and a new comment, whose box takes the
+  // cursor as it opens.
+  function floatEntries(composerTop = 300): GutterEntry[] {
+    return [
+      {
+        kind: "cards",
+        key: THREAD,
+        desiredTop: 40,
+        cards: [{ kind: "review-thread", key: "rt:42", thread: fakeReviewThread }],
+      },
+      {
+        kind: "composer-diff",
+        key: COMPOSER,
+        desiredTop: composerTop,
+        anchor: { line: 9, side: "RIGHT" },
+        onsave: vi.fn(),
+        oncancel: vi.fn(),
+      },
+    ];
+  }
+
+  function renderGutter(entries: GutterEntry[]) {
+    return render(CommentGutter, {
+      props: {
+        entries,
+        repoOwner: "local",
+        repoName: "demo",
+        currentHeadSha: "abc",
+        highlightedKey: null,
+        onhighlight: vi.fn(),
+        onactivate: vi.fn(),
+        ondelete: vi.fn(),
+      },
+      context: reviewThreadStoresContext(),
+    });
+  }
+
+  const wrapper = (container: Element, key: string) =>
+    container.querySelector<HTMLElement>(`[data-gutter-key="${key}"]`)!;
+  const floating = (container: Element, key: string) =>
+    wrapper(container, key).classList.contains("comment-gutter__entry--floating");
+  const spacer = (container: Element) =>
+    container.querySelector<HTMLElement>(".comment-gutter__float-spacer");
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it("floats the entry you're writing in: a spacer holds its spot, and it drops its absolute top", async () => {
+    const { container } = renderGutter(floatEntries());
+    await settle();
+    expect(floating(container, COMPOSER)).toBe(true);
+    expect(wrapper(container, COMPOSER).style.top).toBe("");
+    expect(spacer(container)?.style.height).toBe("300px");
+    expect(floating(container, THREAD)).toBe(false);
+    expect(wrapper(container, THREAD).style.top).toBe("40px");
+  });
+
+  it("moves the float to the card you start writing in next", async () => {
+    const { container } = renderGutter(floatEntries());
+    await settle();
+    container.querySelector<HTMLTextAreaElement>(".review-thread__reply-input")!.focus();
+    await settle();
+    expect(floating(container, THREAD)).toBe(true);
+    expect(spacer(container)?.style.height).toBe("40px");
+    expect(floating(container, COMPOSER)).toBe(false);
+    expect(wrapper(container, COMPOSER).style.top).toBe("300px");
+  });
+
+  it("keeps a new comment floating after the cursor leaves its empty box", async () => {
+    const { container } = renderGutter(floatEntries());
+    await settle();
+    wrapper(container, COMPOSER).querySelector("textarea")!.blur();
+    await settle();
+    expect(floating(container, COMPOSER)).toBe(true);
+  });
+
+  it("stops floating a thread when the cursor leaves its empty reply box", async () => {
+    const { container } = renderGutter(floatEntries());
+    await settle();
+    const reply = container.querySelector<HTMLTextAreaElement>(".review-thread__reply-input")!;
+    reply.focus();
+    await settle();
+    expect(floating(container, THREAD)).toBe(true);
+    reply.blur();
+    await settle();
+    expect(container.querySelector(".comment-gutter__entry--floating")).toBeNull();
+    expect(spacer(container)).toBeNull();
+  });
+
+  it("keeps floating when the entries are rebuilt with the same keys", async () => {
+    const { container, rerender } = renderGutter(floatEntries());
+    await settle();
+    await rerender({ entries: floatEntries(320) });
+    await settle();
+    expect(floating(container, COMPOSER)).toBe(true);
+    expect(spacer(container)?.style.height).toBe("320px");
+  });
+
+  it("stops floating when the entry goes away", async () => {
+    const { container, rerender } = renderGutter(floatEntries());
+    await settle();
+    expect(floating(container, COMPOSER)).toBe(true);
+    await rerender({ entries: floatEntries().slice(0, 1) });
+    await settle();
+    expect(container.querySelector(".comment-gutter__entry--floating")).toBeNull();
+    expect(spacer(container)).toBeNull();
   });
 });

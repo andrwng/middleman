@@ -213,6 +213,17 @@ let route = $state<Route>(
   parseRoute(window.location.pathname + window.location.search),
 );
 
+// The URL the route was parsed from, without its #fragment. See the popstate
+// listener for why a step on a doc page that changes only the fragment keeps
+// the route. Code that rewrites the URL with history.replaceState directly
+// leaves this stale. Docs mode makes no such writes, which is why only doc
+// pages rely on it.
+let routedUrl = currentUrl();
+
+function currentUrl(): string {
+  return window.location.pathname + window.location.search;
+}
+
 // Fire onRouteChange for the initial route after the module loads.
 // Deferred so the embedder has time to set up the callback.
 if (typeof window !== "undefined") {
@@ -249,6 +260,7 @@ export function buildItemRoute(
 export function navigate(path: string, state?: Record<string, unknown>): void {
   const fullPath = basePrefix + path;
   history.pushState(state ?? null, "", fullPath);
+  routedUrl = currentUrl();
   route = parseRoute(fullPath);
   fireMiddlemanNavigateEvent(route);
   fireRouteChange(route);
@@ -332,6 +344,7 @@ function fireRouteChange(r: Route): void {
 export function replaceUrl(path: string): void {
   const fullPath = basePrefix + path;
   history.replaceState(null, "", fullPath);
+  routedUrl = currentUrl();
   route = parseRoute(fullPath);
   fireRouteChange(route);
 }
@@ -339,9 +352,19 @@ export function replaceUrl(path: string): void {
 // Listen for browser back/forward.
 if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
-    route = parseRoute(
-      window.location.pathname + window.location.search,
-    );
+    // On a doc page, a step that changes only the #fragment is a jump within
+    // the doc, and it stays on the page, as it does in a browser. Parsing the
+    // route again would build a new route object, and everything that reads
+    // the route would run again: the doc would be fetched and rendered again
+    // from the top. Docs mode restores its own scroll position for these
+    // steps. Other pages route every step as before: they rewrite their query
+    // string directly (the Activity drawer and filters), so routedUrl can be
+    // stale there, and a step back to an older query would look like one that
+    // changes only the fragment.
+    const url = currentUrl();
+    if (url === routedUrl && route.page === "pulls" && route.docPath) return;
+    routedUrl = url;
+    route = parseRoute(url);
     fireRouteChange(route);
   });
 }

@@ -14,8 +14,36 @@ const LOCAL_DOC_CONTENT =
 const LOCAL_DIAGRAM_CONTENT = "# Diagram\n\n```mermaid\ngraph TD;\n  A-->B;\n```\n";
 const LOCAL_LINKS_CONTENT =
   "# Top\n\n[jump to details](#details) or [see the readme](README.md)\n\n" +
+  "[jump to title](#title)\n\n" +
+  // A link to a section of this same doc written with its file name.
+  "[title by filename](links.md#title)\n\n" +
   "Filler paragraph for scroll distance.\n\n".repeat(40) +
-  "## Details\n\nThe details section.\n";
+  "## Details\n\nThe details section.\n\n" +
+  // "title" names a document property, so DOMPurify used to strip this
+  // heading's id, and the link above did nothing.
+  "## Title\n\nThe title section.\n";
+// outline.md: a long doc for the Contents popover. One h1, wrapped in a
+// centered title block as READMEs often are, over two more levels; an h4
+// below the three-level cutoff; a raw-HTML heading (which has no id); and
+// enough chapters that the list must scroll. Served by path only, so the
+// Docs palette tests' listing is unchanged.
+const OUTLINE_FILLER = "Filler paragraph for scroll distance.\n\n";
+const LOCAL_OUTLINE_CONTENT =
+  '<div align="center">\n\n# Manual\n\n</div>\n\nIntro.\n\n' +
+  "## Install\n\n" + OUTLINE_FILLER.repeat(15) +
+  "### From source\n\n" + OUTLINE_FILLER.repeat(15) +
+  "#### Build flags\n\n" + OUTLINE_FILLER.repeat(5) +
+  "<h2>Appendix</h2>\n\n" + OUTLINE_FILLER.repeat(15) +
+  Array.from({ length: 24 }, (_, i) => `## Chapter ${i + 1}\n\n` + OUTLINE_FILLER.repeat(8)).join("");
+const LOCAL_PLAIN_CONTENT = "Just a paragraph, with no headings.\n";
+// long-block.md: one list long enough to scroll down while a comment on it
+// is open, a paragraph after it for a comment whose spot is below the view,
+// and a heading to jump to with Contents. Served by path only, so the Docs
+// palette tests' listing is unchanged.
+const LOCAL_LONG_BLOCK_CONTENT =
+  "# Notes\n\nIntro.\n\n" +
+  Array.from({ length: 120 }, (_, i) => `- Item ${i + 1}`).join("\n") + "\n\n" +
+  "## Later\n\nThe last paragraph.\n";
 
 // The local worktree's head commit. Threads anchored here read as
 // current rather than rebased away, and it is what
@@ -542,6 +570,12 @@ export async function mockApi(page: Page): Promise<void> {
         await fulfillJson(route, { content: LOCAL_DIAGRAM_CONTENT, truncated: false });
       } else if (blobOwner === "local" && blobPath === "links.md") {
         await fulfillJson(route, { content: LOCAL_LINKS_CONTENT, truncated: false });
+      } else if (blobOwner === "local" && blobPath === "outline.md") {
+        await fulfillJson(route, { content: LOCAL_OUTLINE_CONTENT, truncated: false });
+      } else if (blobOwner === "local" && blobPath === "plain.md") {
+        await fulfillJson(route, { content: LOCAL_PLAIN_CONTENT, truncated: false });
+      } else if (blobOwner === "local" && blobPath === "long-block.md") {
+        await fulfillJson(route, { content: LOCAL_LONG_BLOCK_CONTENT, truncated: false });
       } else {
         await fulfillJson(route, { error: "Not found" }, 404);
       }

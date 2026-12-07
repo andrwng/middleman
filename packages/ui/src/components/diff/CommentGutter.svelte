@@ -44,6 +44,7 @@
 
 <script lang="ts">
   import { resolveStack } from "./gutterStack.js";
+  import { floatInsets, scrollContainerOf, trackFloatingEntry } from "./gutterFloat.js";
   import AIThreadCard from "./AIThreadCard.svelte";
   import ReviewCommentCard from "./ReviewCommentCard.svelte";
   import PendingCommentCard from "./PendingCommentCard.svelte";
@@ -127,16 +128,78 @@
       el.removeEventListener("mouseleave", leave);
     };
   });
+
+  // The entry you're writing in floats, staying inside the doc panel as you
+  // scroll so you can read the doc while you write. gutterFloat decides which
+  // entry that is. It leaves its absolute spot for the normal flow, after a
+  // spacer as tall as that spot, and position: sticky keeps it in view.
+  let floating = $state.raw<{ key: string; box: HTMLTextAreaElement } | null>(null);
+  const floatingKey = $derived(floating?.key ?? null);
+  $effect(() => {
+    const el = gutterEl;
+    if (!el) return;
+    // The change can come from a blur that Chrome fires while Svelte is
+    // removing the focused element, as when Cancel closes an edit. Svelte
+    // drops a state write made during its own update, so write afterwards.
+    const tracker = trackFloatingEntry(el, (key, box) =>
+      queueMicrotask(() => (floating = key !== null && box !== null ? { key, box } : null)),
+    );
+    return () => tracker.destroy();
+  });
+
+  // Where the floating entry sticks (see floatInsets), kept current as the
+  // entry, its text box and the doc panel change size.
+  $effect(() => {
+    const f = floating;
+    const wrapper = f?.box.closest<HTMLElement>(".comment-gutter__entry");
+    const panel = wrapper ? scrollContainerOf(wrapper) : null;
+    if (!f || !wrapper || !panel) return;
+    const place = () => {
+      const w = wrapper.getBoundingClientRect();
+      const b = f.box.getBoundingClientRect();
+      const insets = floatInsets({
+        entryHeight: w.height,
+        boxTop: b.top - w.top,
+        boxBottom: b.bottom - w.top,
+        panelHeight: panel.clientHeight,
+      });
+      wrapper.style.setProperty("--float-top", `${insets.top}px`);
+      wrapper.style.setProperty("--float-bottom", `${insets.bottom}px`);
+    };
+    place();
+    // jsdom has no ResizeObserver.
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    for (const el of [wrapper, f.box, panel]) sizes?.observe(el);
+    return () => {
+      sizes?.disconnect();
+      wrapper.style.removeProperty("--float-top");
+      wrapper.style.removeProperty("--float-bottom");
+    };
+  });
+
+  // The floating entry's spot, which the spacer holds, or null when none floats.
+  const floatTop = $derived.by(() => {
+    const i = entries.findIndex((e) => e.key === floatingKey);
+    return i < 0 ? null : (resolvedTops[i] ?? entries[i]!.desiredTop);
+  });
 </script>
 
 <div class="comment-gutter" bind:this={gutterEl}>
+  {#if floatTop !== null}
+    <!-- A spacer, not a top margin, because browsers may refuse to move a
+         sticky box into its own margin. -->
+    <div class="comment-gutter__float-spacer" style:height="{floatTop}px"></div>
+  {/if}
   {#each entries as e, i (e.key)}
+    {@const floating = e.key === floatingKey}
     <div
       class="comment-gutter__entry"
       class:comment-gutter__entry--hidden={!visible}
       class:comment-gutter__entry--linked={e.kind === "cards" && e.key === highlightedKey}
+      class:comment-gutter__entry--floating={floating}
       data-gutter-key={e.key}
-      style:top="{resolvedTops[i] ?? e.desiredTop}px"
+      data-gutter-kind={e.kind}
+      style:top={floating ? null : `${resolvedTops[i] ?? e.desiredTop}px`}
       bind:this={wrapperEls[i]}
     >
       {#if e.kind === "composer-diff"}
@@ -181,14 +244,41 @@
 </div>
 
 <style>
+  /* Fills the gutter column. A floating entry is sticky, and a sticky box
+     can't leave its parent, so this box must span the doc's full height. */
   .comment-gutter {
-    position: relative;
+    position: absolute;
+    inset: 0;
   }
 
+  /* flow-root keeps a card's margins inside its wrapper whether the wrapper
+     is absolute or, while floating, in the normal flow. */
   .comment-gutter__entry {
     position: absolute;
     left: 0;
     right: 0;
+    display: flow-root;
+  }
+
+  /* The entry you're writing in: held inside the doc panel's top and bottom
+     edges while its spot is out of view (the insets come from floatInsets),
+     and drawn over the cards it passes. drop-shadow follows the cards rather
+     than the wrapper, which includes their side margins. */
+  .comment-gutter__entry--floating {
+    position: sticky;
+    top: var(--float-top, 8px);
+    bottom: var(--float-bottom, 8px);
+    left: auto;
+    right: auto;
+    z-index: 4;
+    filter: drop-shadow(0 4px 12px color-mix(in srgb, #000 30%, transparent));
+    /* The wrapper spans the gutter, but its cards keep a wide left margin,
+       and the buttons of the blocks beside it reach into the gutter. Raised
+       over them, the empty wrapper would take their clicks. */
+    pointer-events: none;
+  }
+  .comment-gutter__entry--floating > :global(*) {
+    pointer-events: auto;
   }
 
   .comment-gutter__entry--hidden {
