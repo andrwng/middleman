@@ -882,6 +882,91 @@ describe("RenderedMarkdownView", () => {
     expect(scrollSpy).toHaveBeenCalled();
   });
 
+  it("(gutter) deleting the hovered card's draft clears its block's highlight", async () => {
+    const stores = makeStores();
+    stores.diff.setActivePR("local", "demo", 1);
+
+    const { container } = renderViewGutter(stores);
+    await settle();
+
+    stores.diff.addDraftComment({
+      path: "doc.md",
+      line: 1,
+      side: "RIGHT",
+      commitSha: "abc",
+      body: "delete me",
+    });
+    await settle();
+
+    const block = container.querySelector<HTMLElement>(".rmd-body [data-block-key]");
+    const entry = container.querySelector<HTMLElement>(".comment-gutter__entry[data-gutter-key]");
+    expect(block).toBeTruthy();
+    expect(entry).toBeTruthy();
+    await fireEvent.mouseOver(entry!);
+    await settle();
+    expect(block!.classList.contains("rmd-block--linked")).toBe(true);
+
+    // The card is removed from under the pointer, so no mouseleave follows.
+    const del = entry!.querySelector<HTMLButtonElement>('button[aria-label="Delete pending comment"]');
+    expect(del).toBeTruthy();
+    await fireEvent.click(del!);
+    await settle();
+
+    expect(container.querySelector(".comment-gutter__entry")).toBeNull();
+    expect(block!.classList.contains("rmd-block--linked")).toBe(false);
+  });
+
+  it("(gutter) a hovered card's block loses its highlight when the view narrows to inline", async () => {
+    // jsdom has no ResizeObserver; capture the view's so the test can narrow it.
+    let resize: ((entries: { contentRect: { width: number } }[]) => void) | null = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: (entries: { contentRect: { width: number } }[]) => void) {
+          resize = cb;
+        }
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    try {
+      const stores = makeStores();
+      stores.diff.setActivePR("local", "demo", 1);
+
+      const { container } = renderViewGutter(stores);
+      await settle();
+
+      stores.diff.addDraftComment({
+        path: "doc.md",
+        line: 1,
+        side: "RIGHT",
+        commitSha: "abc",
+        body: "narrow me",
+      });
+      await settle();
+
+      const block = container.querySelector<HTMLElement>(".rmd-body [data-block-key]");
+      const entry = container.querySelector<HTMLElement>(".comment-gutter__entry[data-gutter-key]");
+      expect(block).toBeTruthy();
+      expect(entry).toBeTruthy();
+      await fireEvent.mouseOver(entry!);
+      await settle();
+      expect(block!.classList.contains("rmd-block--linked")).toBe(true);
+
+      // Too narrow for a gutter: the gutter goes, and the card moves inline.
+      expect(resize).toBeTruthy();
+      resize!([{ contentRect: { width: 500 } }]);
+      await settle();
+
+      expect(container.querySelector(".comment-gutter")).toBeNull();
+      expect(container.querySelector(".rmd-thread-wrap")).toBeTruthy();
+      expect(block!.classList.contains("rmd-block--linked")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("(mermaid) renders a mermaid code block as an embedded SVG, not a raw code block", async () => {
     const stores = makeStores();
     stores.diff.setActivePR("local", "demo", 1);

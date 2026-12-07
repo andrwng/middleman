@@ -301,6 +301,29 @@ test("comment gutter: hovering a card highlights its source block", async ({ pag
   await expect(card.locator(".comment-gutter__jump")).toHaveCount(1);
 });
 
+test("comment gutter: deleting a hovered card's draft clears its block's highlight", async ({ page }) => {
+  // Clear any leftover draft state from prior runs.
+  await page.addInitScript(() => {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith("diff-draft")) localStorage.removeItem(k);
+    }
+  });
+
+  await page.goto(docRoute);
+  await expect(page.locator(".rmd-body")).toContainText("Hello");
+  await seedHeadingDraft(page, "delete me");
+
+  const headingBlock = page.locator(".rmd-body > h1.rmd-block").first();
+  const card = page.locator('[data-gutter-key^="block:"]');
+  await card.hover();
+  await expect(headingBlock).toHaveClass(/rmd-block--linked/);
+
+  // Delete removes the card from under the pointer, so no mouseleave follows.
+  await card.getByRole("button", { name: "Delete pending comment" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(headingBlock).not.toHaveClass(/rmd-block--linked/);
+});
+
 test("doc view: a mermaid code block renders as an embedded SVG diagram", async ({ page }) => {
   await page.goto(diagramRoute);
   await expect(page.locator(".rmd-body")).toContainText("Diagram");

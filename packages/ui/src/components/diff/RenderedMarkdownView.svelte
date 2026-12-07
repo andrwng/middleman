@@ -938,21 +938,27 @@
             cards: cards as unknown as GutterCardSpec[],
           });
         } else {
+          // The hover highlight goes with the key: the highlight effect only
+          // visits blocks that have one, and a card removed from under the
+          // pointer, as by its Delete button, fires no mouseleave.
           el.classList.remove(
             "rmd-block--commented",
             "rmd-block--commented-comment",
             "rmd-block--commented-ask",
+            "rmd-block--linked",
           );
           delete el.dataset.blockKey;
           el.onmouseenter = null;
           el.onmouseleave = null;
         }
       } else {
-        // Inline mode: inject .rmd-thread-wrap after the block.
+        // Inline mode: inject .rmd-thread-wrap after the block. The gutter
+        // goes too, with no mouseleave, so drop the hover highlight as above.
         el.classList.remove(
           "rmd-block--commented",
           "rmd-block--commented-comment",
           "rmd-block--commented-ask",
+          "rmd-block--linked",
         );
         delete el.dataset.blockKey;
         el.onmouseenter = null;
