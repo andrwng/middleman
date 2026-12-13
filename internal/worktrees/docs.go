@@ -9,9 +9,10 @@ import (
 	"strings"
 )
 
-// MarkdownFiles lists the markdown files in the worktree at repoPath:
-// tracked plus untracked-but-not-ignored, as repo-relative paths,
-// sorted and deduped. Mirrors the worktree's live (working-tree) state.
+// MarkdownFiles lists the docs in the worktree at repoPath, markdown
+// files and HTML pages: tracked plus untracked-but-not-ignored, as
+// repo-relative paths, sorted and deduped. Mirrors the worktree's live
+// (working-tree) state.
 func MarkdownFiles(ctx context.Context, repoPath string) ([]string, error) {
 	if repoPath == "" {
 		return nil, fmt.Errorf("repoPath is required")
@@ -20,7 +21,7 @@ func MarkdownFiles(ctx context.Context, repoPath string) ([]string, error) {
 	// '*.md' covers nested paths too.
 	cmd := exec.CommandContext(ctx, "git", "-C", repoPath,
 		"ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
-		"*.md", "*.mdx", "*.markdown",
+		"*.md", "*.mdx", "*.markdown", "*.html", "*.htm",
 	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

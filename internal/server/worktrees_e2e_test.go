@@ -727,13 +727,16 @@ func TestGetWorktreeMarkdownFiles(t *testing.T) {
 	runGitWT(t, dir, "config", "user.email", "test@example.com")
 	runGitWT(t, dir, "config", "user.name", "Test")
 
-	// Tracked markdown files: README.md at root and notes/x.md nested.
+	// Tracked docs: README.md at root, notes/x.md nested, and an HTML
+	// page, pages/viz.html.
 	require.NoError(os.MkdirAll(filepath.Join(dir, "notes"), 0o755))
+	require.NoError(os.MkdirAll(filepath.Join(dir, "pages"), 0o755))
 	require.NoError(os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Root\n"), 0o644))
 	require.NoError(os.WriteFile(filepath.Join(dir, "notes", "x.md"), []byte("# X\n"), 0o644))
-	// Non-markdown file — must not appear in results.
+	require.NoError(os.WriteFile(filepath.Join(dir, "pages", "viz.html"), []byte("<p>v</p>\n"), 0o644))
+	// Not a doc — must not appear in results.
 	require.NoError(os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
-	runGitWT(t, dir, "add", "README.md", "notes/x.md", "main.go")
+	runGitWT(t, dir, "add", "README.md", "notes/x.md", "pages/viz.html", "main.go")
 	runGitWT(t, dir, "commit", "-m", "initial")
 
 	repoID, err := database.UpsertLocalRepo(ctx, "demo")
@@ -746,13 +749,13 @@ func TestGetWorktreeMarkdownFiles(t *testing.T) {
 	})
 	require.NoError(err)
 
-	// Happy path: two tracked markdown files, sorted.
+	// Happy path: the three tracked docs, sorted.
 	resp, err := client.HTTP.GetWorktreesByIdMarkdownFilesWithResponse(ctx, w.ID)
 	require.NoError(err)
 	require.Equal(http.StatusOK, resp.StatusCode())
 	require.NotNil(resp.JSON200)
 	require.NotNil(resp.JSON200.Files)
-	assert.Equal([]string{"README.md", "notes/x.md"}, *resp.JSON200.Files)
+	assert.Equal([]string{"README.md", "notes/x.md", "pages/viz.html"}, *resp.JSON200.Files)
 
 	// 404 for a worktree that was never inserted.
 	notFoundResp, err := client.HTTP.GetWorktreesByIdMarkdownFilesWithResponse(ctx, 9999999)

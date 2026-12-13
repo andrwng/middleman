@@ -423,7 +423,8 @@ type localResolveOutput struct {
 	Body localResolveResponse
 }
 
-// markdownFilesResponse is the response for listing a worktree's markdown files.
+// markdownFilesResponse is the response for listing a worktree's docs:
+// its markdown files and HTML pages.
 type markdownFilesResponse struct {
-	Files []string `json:"files" doc:"Repo-relative markdown file paths in the worktree (tracked + untracked, sorted)."`
+	Files []string `json:"files" doc:"Repo-relative doc file paths in the worktree, markdown and HTML (tracked + untracked, sorted)."`
 }
