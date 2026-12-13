@@ -20,8 +20,10 @@ show the live page in the doc panel, the same as a browser tab would.
   JavaScript run, and it scrolls inside its own frame.
 - Links to a section of the page (`href="#sim"`) scroll the page to it.
   Back scrolls it back and stays on the doc.
-- The page runs sandboxed, as if it came from another site. It can't reach
-  middleman's page, its storage or its API.
+- The page runs sandboxed, as if it came from another site. It can't touch
+  middleman's page or its storage. The browser hides middleman's API
+  responses from it, and the server rejects its writes as cross-site.
+  Like any other site, it can still send the API requests it can't read.
 
 ## Non-goals
 
@@ -80,8 +82,12 @@ show the live page in the doc panel, the same as a browser tab would.
     `<iframe sandbox="allow-scripts" srcdoc=...>` with
     `<base href="about:srcdoc">` appended to the file's text. The frame's
     title is the doc's path.
-  - The frame fills the panel. Its background is white, a browser tab's
-    default, for pages that set none.
+  - The frame fills the panel. Its background is `Canvas`, the browser's
+    default page color in middleman's color scheme: white in the light
+    theme, dark in the dark one. A browser tab shows that behind a page
+    that sets no background. The frame inherits middleman's color scheme,
+    so a page written for both schemes (`color-scheme: light dark`)
+    follows middleman's theme.
 - **DocReviewSurface.** For an HTML doc it renders HtmlDocView in place of
   RenderedMarkdownView, and hides Contents and Review.
 
@@ -91,7 +97,12 @@ show the live page in the doc panel, the same as a browser tab would.
 - The server matches `.html` and `.htm` case-sensitively, as it does the
   markdown patterns. The frontend's HTML check ignores case, so a
   `FOO.HTML` opened by URL still renders as a page.
-- The frame's background is white.
+- The frame's background is `Canvas`. It was a fixed white, but in the
+  dark theme that showed a dark-scheme page that sets no background as
+  light text on white. The final review suggested forcing
+  `color-scheme: light` on the frame instead. That would turn pages
+  written for both schemes light in the dark theme, and the user's pages
+  are written that way.
 
 ## Known limit
 
