@@ -3,7 +3,9 @@
   import RenderedMarkdownView from "../diff/RenderedMarkdownView.svelte";
   import ReviewPanel from "../diff/ReviewPanel.svelte";
   import DocContents from "./DocContents.svelte";
+  import HtmlDocView from "./HtmlDocView.svelte";
   import { createDocHistory, type DocHistory } from "./docHistory.js";
+  import { isHtmlDoc } from "./htmlDoc.js";
   import { WORKING_TREE_SENTINEL } from "../../utils/worktreeSentinel.js";
   import { getNavigate, getStores } from "../../context.js";
 
@@ -61,6 +63,10 @@
   // a reviewer can tell at a glance whether this doc has anything to
   // submit without leaving the doc pane.
   const pendingCount = $derived(diffStore.getDraftCommentsForPath(path).length);
+
+  // An HTML doc shows as the live page, in a sandboxed frame. It takes no
+  // comments, so it gets no Contents or Review.
+  const isHtml = $derived(isHtmlDoc(path));
 
   // In-app navigation uses an unprefixed path; navigate() applies the base
   // prefix internally.
@@ -160,19 +166,21 @@
       ← Review
     </button>
     <span class="doc-path">{path}</span>
-    <!-- A render can change the headings, so each one starts a fresh
-         Contents list: closed, with nothing kept. -->
-    {#key docRenders}
-      <DocContents body={renderedBody} scroller={docScroller} onjump={onSectionJump} />
-    {/key}
-    <button
-      class="doc-review"
-      disabled={pendingCount === 0}
-      title={pendingCount === 0 ? "No pending comments on this doc" : "Finish review for this doc"}
-      onclick={() => (reviewPanelOpen = true)}
-    >
-      Review ({pendingCount})
-    </button>
+    {#if !isHtml}
+      <!-- A render can change the headings, so each one starts a fresh
+           Contents list: closed, with nothing kept. -->
+      {#key docRenders}
+        <DocContents body={renderedBody} scroller={docScroller} onjump={onSectionJump} />
+      {/key}
+      <button
+        class="doc-review"
+        disabled={pendingCount === 0}
+        title={pendingCount === 0 ? "No pending comments on this doc" : "Finish review for this doc"}
+        onclick={() => (reviewPanelOpen = true)}
+      >
+        Review ({pendingCount})
+      </button>
+    {/if}
     <a
       class="doc-newtab"
       href={newTabHref}
@@ -183,21 +191,25 @@
       ↗
     </a>
   </div>
-  <div class="doc-body" bind:this={docScroller}>
-    <RenderedMarkdownView
-      {owner}
-      {name}
-      {number}
-      {path}
-      sha={WORKING_TREE_SENTINEL}
-      hunks={[]}
-      {uncommittedLines}
-      commentLayout="gutter"
-      docHref={docHrefFor}
-      {openDoc}
-      onrendered={onDocRendered}
-      onsectionjump={onSectionJump}
-    />
+  <div class="doc-body" class:doc-body--html={isHtml} bind:this={docScroller}>
+    {#if isHtml}
+      <HtmlDocView {owner} {name} {number} {path} />
+    {:else}
+      <RenderedMarkdownView
+        {owner}
+        {name}
+        {number}
+        {path}
+        sha={WORKING_TREE_SENTINEL}
+        hunks={[]}
+        {uncommittedLines}
+        commentLayout="gutter"
+        docHref={docHrefFor}
+        {openDoc}
+        onrendered={onDocRendered}
+        onsectionjump={onSectionJump}
+      />
+    {/if}
   </div>
 </div>
 
@@ -281,5 +293,12 @@
     flex: 1;
     overflow-y: auto;
     min-height: 0;
+  }
+
+  /* An HTML doc's frame fills the panel and scrolls the page itself. */
+  .doc-body--html {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
 </style>
