@@ -68,7 +68,8 @@ show the live page in the doc panel, the same as a browser tab would.
 
 - **The doc list.** `worktrees.MarkdownFiles` (`internal/worktrees/docs.go`)
   adds the `*.html` and `*.htm` pathspecs. The route stays
-  `/worktrees/{id}/markdown-files`.
+  `/worktrees/{id}/markdown-files`, and its description in the API now
+  says it lists markdown and HTML files.
 - **Which docs are HTML.** Those whose path ends in `.html` or `.htm`, in
   any case.
 - **HtmlDocView**, a new component in `packages/ui/src/components/detail/`.
@@ -86,11 +87,7 @@ show the live page in the doc panel, the same as a browser tab would.
 
 ## Calls I made
 
-- The list's description in the API stays "Repo-relative markdown file
-  paths". Changing it means regenerating the TypeScript client, and the
-  generator isn't installed here; `bunx` would fetch a copy of whatever
-  version is current. If that's wrong, one sentence of the API docs is
-  stale.
+- The route keeps its name, `markdown-files`, so the API keeps its shape.
 - The server matches `.html` and `.htm` case-sensitively, as it does the
   markdown patterns. The frontend's HTML check ignores case, so a
   `FOO.HTML` opened by URL still renders as a page.
