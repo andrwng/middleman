@@ -58,6 +58,12 @@ const LOCAL_HTML_CONTENT =
   '<section id="later"><h2>Later</h2></section>\n' +
   '<script>document.getElementById("status").textContent = "Script ran";</script>\n' +
   "</body>\n</html>\n";
+// dark.html: a page that declares a dark color scheme and sets no
+// background, relying on the browser for a dark canvas.
+const LOCAL_DARK_HTML_CONTENT =
+  '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Dark</title>\n' +
+  "<style>:root { color-scheme: dark; } body { margin: 0; font-family: sans-serif; }</style>\n" +
+  '</head>\n<body>\n<p id="status">Dark page</p>\n</body>\n</html>\n';
 
 // The local worktree's head commit. Threads anchored here read as
 // current rather than rebased away, and it is what
@@ -592,6 +598,8 @@ export async function mockApi(page: Page): Promise<void> {
         await fulfillJson(route, { content: LOCAL_LONG_BLOCK_CONTENT, truncated: false });
       } else if (blobOwner === "local" && blobPath === "viz.html") {
         await fulfillJson(route, { content: LOCAL_HTML_CONTENT, truncated: false });
+      } else if (blobOwner === "local" && blobPath === "dark.html") {
+        await fulfillJson(route, { content: LOCAL_DARK_HTML_CONTENT, truncated: false });
       } else {
         await fulfillJson(route, { error: "Not found" }, 404);
       }

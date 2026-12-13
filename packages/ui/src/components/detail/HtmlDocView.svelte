@@ -6,9 +6,11 @@
   // that fills the panel and scrolls on its own.
   //
   // The frame's sandbox allows scripts and nothing else, so the page runs
-  // as if it came from another site and can't reach middleman's page, its
-  // storage or its API. Never add allow-same-origin: the page's scripts
-  // would then run as middleman, whose API comments on and merges PRs.
+  // as if it came from another site. It can't touch middleman's page or
+  // storage, the browser hides the API's responses from it, and the server
+  // rejects its writes as cross-site. Never add allow-same-origin: the
+  // page's scripts would then run as middleman, whose API comments on and
+  // merges PRs.
   interface Props {
     owner: string;
     name: string;
@@ -84,8 +86,11 @@
     min-height: 0;
     width: 100%;
     border: 0;
-    /* A browser tab's default canvas, for pages that set no background. */
-    background: #fff;
+    /* The browser's default page color in middleman's color scheme: white
+       in the light theme, dark in the dark one. A browser tab shows that
+       behind a page that sets no background. A fixed white would leave a
+       dark-scheme page that sets none as light text on white. */
+    background: Canvas;
   }
 
   .html-doc__state {

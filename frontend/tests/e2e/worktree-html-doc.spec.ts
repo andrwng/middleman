@@ -2,8 +2,10 @@ import { expect, test, type Frame, type Page } from "@playwright/test";
 
 import { mockApi } from "./support/mockApi";
 
-// The local worktree fixture's HTML doc (viz.html in mockApi.ts).
+// The local worktree fixture's HTML docs (viz.html and dark.html in
+// mockApi.ts).
 const htmlDocRoute = "/pulls/local/myproject/7/doc?path=viz.html";
+const darkDocRoute = "/pulls/local/myproject/7/doc?path=dark.html";
 const frameSelector = "iframe.html-doc__frame";
 
 test.beforeEach(async ({ page }) => {
@@ -17,6 +19,26 @@ async function docFrame(page: Page): Promise<Frame> {
   const frame = await handle?.contentFrame();
   if (!frame) throw new Error("the doc's frame has no content frame");
   return frame;
+}
+
+// The color of a blank spot near the doc frame's bottom-right corner, read
+// from a screenshot. That's what the user sees, whatever mix of the page's
+// canvas and the frame's own background produced it.
+async function frameBlankColor(page: Page): Promise<number[]> {
+  const png = await page.locator(frameSelector).screenshot();
+  return page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const x = Math.floor(img.width * 0.9);
+    const y = Math.floor(img.height * 0.9);
+    return Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3));
+  }, png.toString("base64"));
 }
 
 test("an HTML doc opens as a live page in the doc panel", async ({ page }) => {
@@ -73,4 +95,26 @@ test("an HTML doc's section links scroll the page, and Back scrolls it back", as
   await expect.poll(() => frame.evaluate(() => window.scrollY)).toBe(0);
   expect(page.url()).toBe(docUrl);
   await expect(doc.locator("#status")).toHaveText("Script ran");
+});
+
+test("a page that sets no background shows on white, like a browser tab", async ({ page }) => {
+  await page.goto(htmlDocRoute);
+  await expect(page.frameLocator(frameSelector).locator("#status")).toHaveText("Script ran");
+
+  expect(await frameBlankColor(page)).toEqual([255, 255, 255]);
+});
+
+test.describe("in the dark theme", () => {
+  test.use({ colorScheme: "dark" });
+
+  test("a dark page that sets no background shows on a dark canvas", async ({ page }) => {
+    await page.goto(darkDocRoute);
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await expect(page.frameLocator(frameSelector).locator("#status")).toHaveText("Dark page");
+
+    // The page's text is the dark scheme's light default, so a light
+    // canvas behind it would leave it unreadable.
+    const [r, g, b] = await frameBlankColor(page);
+    expect(Math.max(r!, g!, b!)).toBeLessThan(100);
+  });
 });
