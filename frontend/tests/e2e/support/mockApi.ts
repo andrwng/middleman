@@ -44,6 +44,26 @@ const LOCAL_LONG_BLOCK_CONTENT =
   "# Notes\n\nIntro.\n\n" +
   Array.from({ length: 120 }, (_, i) => `- Item ${i + 1}`).join("\n") + "\n\n" +
   "## Later\n\nThe last paragraph.\n";
+// viz.html: a self-contained page, the kind docs mode shows live in a
+// frame. Its script shows that scripts run, and the #later link with two
+// tall sections is an in-page jump. It ends with </html>, so the base the
+// view appends lands after it. Served by path only, so the Docs palette
+// tests' listing is unchanged.
+const LOCAL_HTML_CONTENT =
+  '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Viz</title>\n' +
+  "<style>body { margin: 0; font-family: sans-serif; } section { min-height: 1500px; }</style>\n" +
+  "</head>\n<body>\n" +
+  '<nav><a href="#later">Jump to later</a></nav>\n' +
+  '<section id="intro"><h1>Viz</h1><p id="status">Script has not run</p></section>\n' +
+  '<section id="later"><h2>Later</h2></section>\n' +
+  '<script>document.getElementById("status").textContent = "Script ran";</script>\n' +
+  "</body>\n</html>\n";
+// dark.html: a page that declares a dark color scheme and sets no
+// background, relying on the browser for a dark canvas.
+const LOCAL_DARK_HTML_CONTENT =
+  '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Dark</title>\n' +
+  "<style>:root { color-scheme: dark; } body { margin: 0; font-family: sans-serif; }</style>\n" +
+  '</head>\n<body>\n<p id="status">Dark page</p>\n</body>\n</html>\n';
 
 // The local worktree's head commit. Threads anchored here read as
 // current rather than rebased away, and it is what
@@ -576,6 +596,10 @@ export async function mockApi(page: Page): Promise<void> {
         await fulfillJson(route, { content: LOCAL_PLAIN_CONTENT, truncated: false });
       } else if (blobOwner === "local" && blobPath === "long-block.md") {
         await fulfillJson(route, { content: LOCAL_LONG_BLOCK_CONTENT, truncated: false });
+      } else if (blobOwner === "local" && blobPath === "viz.html") {
+        await fulfillJson(route, { content: LOCAL_HTML_CONTENT, truncated: false });
+      } else if (blobOwner === "local" && blobPath === "dark.html") {
+        await fulfillJson(route, { content: LOCAL_DARK_HTML_CONTENT, truncated: false });
       } else {
         await fulfillJson(route, { error: "Not found" }, 404);
       }

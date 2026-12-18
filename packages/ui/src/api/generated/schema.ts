@@ -2558,7 +2558,7 @@ export interface components {
              * @example /api/v1/schemas/MarkdownFilesResponse.json
              */
             readonly $schema?: string;
-            /** @description Repo-relative markdown file paths in the worktree (tracked + untracked, sorted). */
+            /** @description Repo-relative doc file paths in the worktree, markdown and HTML (tracked + untracked, sorted). */
             files: string[] | null;
         };
         MergePRBody: {

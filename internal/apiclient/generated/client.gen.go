@@ -765,7 +765,7 @@ type MarkdownFilesResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
-	// Files Repo-relative markdown file paths in the worktree (tracked + untracked, sorted).
+	// Files Repo-relative doc file paths in the worktree, markdown and HTML (tracked + untracked, sorted).
 	Files *[]string `json:"files"`
 }
 

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { tick } from "svelte";
 import DocReviewSurface from "./DocReviewSurface.svelte";
 import RenderedMarkdownView from "../diff/RenderedMarkdownView.svelte";
+import HtmlDocView from "./HtmlDocView.svelte";
 import { STORES_KEY, NAVIGATE_KEY } from "../../context.js";
 import { createDiffStore } from "../../stores/diff.svelte.js";
 import { createAIStore } from "../../stores/ai.svelte.js";
@@ -13,6 +14,13 @@ import type { MiddlemanClient } from "../../types.js";
 
 // RenderedMarkdownView fetches the blob inline; stub it out.
 vi.mock("../diff/RenderedMarkdownView.svelte", () => ({
+  default: vi.fn().mockImplementation(() => ({
+    $$: {},
+  })),
+}));
+
+// HtmlDocView fetches the blob too; stub it the same way.
+vi.mock("./HtmlDocView.svelte", () => ({
   default: vi.fn().mockImplementation(() => ({
     $$: {},
   })),
@@ -353,5 +361,40 @@ describe("DocReviewSurface contents", () => {
     await fireEvent.click(contents());
     expect(screen.getByRole("link", { name: "Beta" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Alpha" })).toBeNull();
+  });
+});
+
+describe("DocReviewSurface HTML docs", () => {
+  beforeEach(() => {
+    vi.mocked(RenderedMarkdownView).mockClear();
+    vi.mocked(HtmlDocView).mockClear();
+  });
+
+  it("an HTML doc shows HtmlDocView, without Contents or Review", () => {
+    renderSurface("pages/viz.html");
+
+    expect(vi.mocked(HtmlDocView)).toHaveBeenCalledTimes(1);
+    // Svelte 5 calls the component function as Component(anchor, props).
+    const props = vi.mocked(HtmlDocView).mock.calls[0]![1] as Record<string, unknown>;
+    expect(props["owner"]).toBe("local");
+    expect(props["name"]).toBe("demo");
+    expect(props["number"]).toBe(42);
+    expect(props["path"]).toBe("pages/viz.html");
+    expect(vi.mocked(RenderedMarkdownView)).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Contents" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Review \(/ })).toBeNull();
+  });
+
+  it("a markdown doc after an HTML doc shows the markdown view again", async () => {
+    const { rerender } = renderSurface("pages/viz.html");
+    expect(vi.mocked(HtmlDocView)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(RenderedMarkdownView)).not.toHaveBeenCalled();
+
+    await rerender({ path: "docs/README.md" });
+
+    expect(vi.mocked(RenderedMarkdownView)).toHaveBeenCalledTimes(1);
+    const props = vi.mocked(RenderedMarkdownView).mock.calls[0]![1] as Record<string, unknown>;
+    expect(props["path"]).toBe("docs/README.md");
+    expect(screen.getByRole("button", { name: "Contents" })).toBeTruthy();
   });
 });
